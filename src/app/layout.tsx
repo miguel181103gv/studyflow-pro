@@ -140,11 +140,50 @@ const IOS12_POLYFILL_SCRIPT = `
     };
   }
   if (typeof window !== 'undefined' && typeof window.ResizeObserver !== 'function') {
-    window.ResizeObserver = function() {
-      this.observe = function() {};
-      this.unobserve = function() {};
-      this.disconnect = function() {};
+    window.ResizeObserver = function(callback) {
+      var targets = [];
+      var notifyAll = function() {
+        if (!targets.length || typeof callback !== 'function') return;
+        var entries = targets.map(function(el) {
+          var rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 0, height: 0, top: 0, left: 0, bottom: 0, right: 0 };
+          return {
+            target: el,
+            contentRect: {
+              width: rect.width || el.clientWidth || 0,
+              height: rect.height || el.clientHeight || 0,
+              top: rect.top || 0,
+              left: rect.left || 0,
+              bottom: rect.bottom || 0,
+              right: rect.right || 0
+            }
+          };
+        });
+        try { callback(entries); } catch (e) {}
+      };
+      var onResize = function() { notifyAll(); };
+      window.addEventListener('resize', onResize);
+      window.addEventListener('orientationchange', onResize);
+      this.observe = function(el) {
+        if (!el || targets.indexOf(el) !== -1) return;
+        targets.push(el);
+        setTimeout(notifyAll, 0);
+        setTimeout(notifyAll, 150);
+      };
+      this.unobserve = function(el) {
+        targets = targets.filter(function(t) { return t !== el; });
+      };
+      this.disconnect = function() {
+        targets = [];
+        window.removeEventListener('resize', onResize);
+        window.removeEventListener('orientationchange', onResize);
+      };
     };
+  }
+  if (typeof document !== 'undefined' && typeof navigator !== 'undefined') {
+    var ua = navigator.userAgent || '';
+    if (/iPad|iPhone|iPod/.test(ua) && /OS 1[0-3]_/.test(ua)) {
+      document.documentElement.setAttribute('data-legacy-safari', '1');
+    }
   }
   if (typeof window !== 'undefined' && typeof window.AbortController === 'undefined') {
     window.AbortController = function() {

@@ -328,24 +328,26 @@ export default function CicloPage() {
       </div>
 
       {/* Top Row: Donut Refinado + Cronômetro */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="card-surface rounded-3xl p-6 flex flex-col items-center">
-          <div className="w-full flex items-center justify-between mb-2">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+        <div className="card-surface rounded-3xl p-5 sm:p-6 flex flex-col items-center">
+          <div className="w-full flex items-center justify-between gap-2 mb-2">
             <h2 className="font-bold text-base">Distribuição do Ciclo</h2>
-            <span className="text-xs font-bold px-2.5 py-1 rounded-full subtle-surface text-muted-theme">
+            <span className="text-xs font-bold px-2.5 py-1 rounded-full subtle-surface text-muted-theme shrink-0">
               {subjects.length} matérias
             </span>
           </div>
 
-          <div className="relative h-60 w-full">
+          <div className="relative h-56 w-full max-w-[240px] mx-auto flex items-center justify-center">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
                 <Pie
                   data={donutData}
                   dataKey="value"
                   nameKey="name"
-                  innerRadius={64}
-                  outerRadius={94}
+                  cx="50%"
+                  cy="50%"
+                  innerRadius="62%"
+                  outerRadius="88%"
                   paddingAngle={3}
                   cornerRadius={8}
                   stroke="none"
@@ -358,11 +360,11 @@ export default function CicloPage() {
               </PieChart>
             </ResponsiveContainer>
             {/* Texto central dentro do gráfico */}
-            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-muted-theme">
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-4">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-muted-theme leading-tight">
                 Meta Total
               </span>
-              <span className="text-xl font-extrabold">
+              <span className="text-lg sm:text-xl font-extrabold leading-tight mt-0.5">
                 {Math.floor(totalCycleMinutes / 60)}h {String(totalCycleMinutes % 60).padStart(2, '0')}m
               </span>
             </div>
@@ -384,7 +386,7 @@ export default function CicloPage() {
           </div>
         </div>
 
-        <div className="lg:col-span-2 card-surface rounded-3xl p-6 flex flex-col justify-between">
+        <div className="xl:col-span-2 card-surface rounded-3xl p-5 sm:p-6 flex flex-col justify-between">
           <div>
             <h2 className="font-bold text-lg mb-1">Cronômetro de Sessão</h2>
             <p className="text-sm text-muted-theme">

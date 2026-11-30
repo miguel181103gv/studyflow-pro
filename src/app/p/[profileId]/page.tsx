@@ -997,8 +997,8 @@ export default function DashboardPage() {
       </div>
 
       {/* 5. TENDÊNCIA RECENTE (7 DIAS) + O QUE ESTÁ MAIS EM RISCO */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 card-surface rounded-3xl p-6 space-y-5">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+        <div className="xl:col-span-2 card-surface rounded-3xl p-5 sm:p-6 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="font-bold text-base">
@@ -1163,8 +1163,8 @@ export default function DashboardPage() {
                       nameKey="name"
                       cx="50%"
                       cy="50%"
-                      innerRadius={48}
-                      outerRadius={66}
+                      innerRadius="62%"
+                      outerRadius="86%" 
                       paddingAngle={summaryStats.total > 0 && summaryStats.correct > 0 && summaryStats.wrong > 0 ? 3 : 0}
                       startAngle={90}
                       endAngle={-270}

@@ -918,7 +918,7 @@ export function AppShell({
     <div className="min-h-screen flex">
       <aside
         className={`hidden lg:block shrink-0 sticky top-0 h-screen transition-all duration-200 ${
-          collapsed ? 'w-20' : 'w-72'
+          collapsed ? 'w-20' : 'w-60 xl:w-72'
         }`}
       >
         {renderSidebar(false)}
@@ -1033,7 +1033,7 @@ export function AppShell({
 
         <main
           key={pathname}
-          className="flex-1 p-5 sm:p-8 pb-24 lg:pb-8 max-w-7xl w-full mx-auto"
+          className="flex-1 p-4 sm:p-6 xl:p-8 pb-24 lg:pb-8 max-w-7xl w-full mx-auto min-w-0"
         >
           {children}
         </main>
