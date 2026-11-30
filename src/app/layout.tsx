@@ -49,11 +49,31 @@ const IOS12_POLYFILL_SCRIPT = `
       return obj;
     };
   }
+  if (typeof Object.hasOwn !== 'function') {
+    Object.hasOwn = function(obj, prop) {
+      return Object.prototype.hasOwnProperty.call(obj, prop);
+    };
+  }
   if (!String.prototype.replaceAll) {
     String.prototype.replaceAll = function(search, replacement) {
       var target = String(this);
       if (search instanceof RegExp) return target.replace(search, replacement);
       return target.split(String(search)).join(String(replacement));
+    };
+  }
+  if (!String.prototype.matchAll) {
+    String.prototype.matchAll = function(regexp) {
+      var str = String(this);
+      var flags = regexp instanceof RegExp ? regexp.flags : 'g';
+      if (flags.indexOf('g') === -1) flags += 'g';
+      var re = new RegExp(regexp instanceof RegExp ? regexp.source : regexp, flags);
+      var matches = [];
+      var m;
+      while ((m = re.exec(str)) !== null) {
+        matches.push(m);
+        if (m[0] === '') re.lastIndex++;
+      }
+      return matches[Symbol.iterator]();
     };
   }
   if (!Array.prototype.at) {
@@ -62,6 +82,46 @@ const IOS12_POLYFILL_SCRIPT = `
       if (n < 0) n += this.length;
       if (n < 0 || n >= this.length) return undefined;
       return this[n];
+    };
+  }
+  if (!Array.prototype.findLast) {
+    Array.prototype.findLast = function(predicate, thisArg) {
+      for (var i = this.length - 1; i >= 0; i--) {
+        if (predicate.call(thisArg, this[i], i, this)) return this[i];
+      }
+      return undefined;
+    };
+  }
+  if (!Array.prototype.flat) {
+    Array.prototype.flat = function(depth) {
+      var d = depth === undefined ? 1 : Number(depth);
+      var flatten = function(arr, cur) {
+        var res = [];
+        for (var i = 0; i < arr.length; i++) {
+          if (Array.isArray(arr[i]) && cur > 0) {
+            res = res.concat(flatten(arr[i], cur - 1));
+          } else {
+            res.push(arr[i]);
+          }
+        }
+        return res;
+      };
+      return flatten(this, d);
+    };
+  }
+  if (!Array.prototype.flatMap) {
+    Array.prototype.flatMap = function(cb, thisArg) {
+      return this.map(cb, thisArg).flat(1);
+    };
+  }
+  if (typeof Promise !== 'undefined' && typeof Promise.allSettled !== 'function') {
+    Promise.allSettled = function(promises) {
+      return Promise.all(Array.from(promises).map(function(p) {
+        return Promise.resolve(p).then(
+          function(value) { return { status: 'fulfilled', value: value }; },
+          function(reason) { return { status: 'rejected', reason: reason }; }
+        );
+      }));
     };
   }
   if (typeof window !== 'undefined' && typeof window.queueMicrotask !== 'function') {
@@ -77,6 +137,13 @@ const IOS12_POLYFILL_SCRIPT = `
         var v = c === 'x' ? r : (r & 0x3) | 0x8;
         return v.toString(16);
       });
+    };
+  }
+  if (typeof window !== 'undefined' && typeof window.ResizeObserver !== 'function') {
+    window.ResizeObserver = function() {
+      this.observe = function() {};
+      this.unobserve = function() {};
+      this.disconnect = function() {};
     };
   }
 })();

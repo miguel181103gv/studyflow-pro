@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 
 const SW_CODE = `
-const CACHE_NAME = 'studyflow-pwa-v1';
+const CACHE_NAME = 'studyflow-pwa-v2';
 const PRECACHE_URLS = [
   '/',
   '/manifest.webmanifest',
