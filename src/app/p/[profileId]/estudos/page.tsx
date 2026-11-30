@@ -1455,7 +1455,7 @@ export default function ProgressoEditalPage() {
             <div
               key={sub.id}
               data-subject-card-id={sub.id}
-              draggable={!editalSearch.trim() && !selectMode}
+              draggable={!editalSearch.trim() && !selectMode && !editingTopicId && editingSubjectId !== sub.id}
               onDragStart={() => setDraggedSubId(sub.id)}
               onDragOver={(e) => {
                 if (!draggedSubId || draggedSubId === sub.id) return;
@@ -1932,7 +1932,7 @@ export default function ProgressoEditalPage() {
                       <div
                         key={topic.id}
                         id={`topic-row-${topic.id}`}
-                        draggable={!selectMode}
+                        draggable={!selectMode && editingTopicId !== topic.id}
                         onDragStart={(e) => {
                           e.stopPropagation();
                           setDraggedTopic({ id: topic.id, subjectId: sub.id });
@@ -2048,7 +2048,12 @@ export default function ProgressoEditalPage() {
                                   autoFocus
                                   value={editTopicTitle}
                                   onChange={(e) => setEditTopicTitle(e.target.value)}
-                                  className="flex-1 rounded-xl bg-[var(--bg-card)] border border-theme px-3 py-1.5 text-xs font-semibold"
+                                  onMouseDown={(e) => e.stopPropagation()}
+                                  onDragStart={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                  }}
+                                  className="flex-1 rounded-xl bg-[var(--bg-card)] border border-theme px-3 py-1.5 text-xs font-semibold select-text"
                                 />
                                 <button
                                   type="submit"
