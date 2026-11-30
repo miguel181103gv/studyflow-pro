@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 
 export default function LoginPage() {
@@ -11,6 +11,28 @@ export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [mode, setMode] = useState<'password' | 'otp'>('password');
+
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const errParam = params.get('error');
+      if (errParam) {
+        if (/invalid login credentials/i.test(errParam)) {
+          setError(
+            'E-mail ou senha incorretos. Se você sempre entrou pelo Google, acesse primeiro no PC em Configurações → Senha de Acesso para definir sua senha.'
+          );
+        } else if (errParam === 'missing_credentials') {
+          setError('Preencha e-mail e senha.');
+        } else if (errParam === 'auth_failed') {
+          setError('Não foi possível autenticar. Tente novamente.');
+        } else {
+          setError(errParam);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
 
   async function handleGoogleLogin() {
     try {
@@ -31,7 +53,7 @@ export default function LoginPage() {
     }
   }
 
-  async function handleEmailLogin(e: React.FormEvent) {
+  async function handleOtpLogin(e: React.FormEvent) {
     e.preventDefault();
     const cleanEmail = email.trim();
     if (!cleanEmail) {
@@ -44,41 +66,19 @@ export default function LoginPage() {
       setError(null);
       setInfoMsg(null);
       const supabase = createClient();
-
-      if (mode === 'password') {
-        if (!password) {
-          setError('Digite sua senha.');
-          setLoading(false);
-          return;
-        }
-        const { error: signInErr } = await supabase.auth.signInWithPassword({
-          email: cleanEmail,
-          password,
-        });
-        if (signInErr) throw signInErr;
-        window.location.href = '/';
-      } else {
-        const { error: otpErr } = await supabase.auth.signInWithOtp({
-          email: cleanEmail,
-          options: {
-            emailRedirectTo: `${window.location.origin}/auth/callback`,
-          },
-        });
-        if (otpErr) throw otpErr;
-        setInfoMsg(
-          'Enviamos um link de acesso para o seu e-mail! Abra o link no navegador do dispositivo para entrar na mesma conta.'
-        );
-        setLoading(false);
-      }
+      const { error: otpErr } = await supabase.auth.signInWithOtp({
+        email: cleanEmail,
+        options: {
+          emailRedirectTo: `${window.location.origin}/auth/callback`,
+        },
+      });
+      if (otpErr) throw otpErr;
+      setInfoMsg(
+        'Enviamos um link de acesso para o seu e-mail! Abra o link no navegador do dispositivo para entrar na mesma conta.'
+      );
+      setLoading(false);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Não foi possível entrar.';
-      if (/invalid login credentials/i.test(msg)) {
-        setError(
-          'E-mail ou senha incorretos. Se você sempre entrou pelo Google, acesse primeiro no PC em Configurações → Senha de Acesso para definir sua senha.'
-        );
-      } else {
-        setError(msg);
-      }
+      setError(err instanceof Error ? err.message : 'Não foi possível enviar o link.');
       setLoading(false);
     }
   }
@@ -114,29 +114,36 @@ export default function LoginPage() {
           </div>
         )}
 
-        <form onSubmit={handleEmailLogin} className="space-y-3 text-left">
-          <div>
-            <label className="block text-[11px] font-bold text-muted-theme mb-1">
-              E-mail da conta
-            </label>
-            <input
-              type="email"
-              required
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="seu@email.com"
-              className="w-full rounded-xl subtle-surface border border-theme px-3.5 py-2.5 text-sm"
-            />
-          </div>
+        {mode === 'password' ? (
+          <form
+            action="/api/auth/login"
+            method="POST"
+            onSubmit={() => setLoading(true)}
+            className="space-y-3 text-left"
+          >
+            <div>
+              <label className="block text-[11px] font-bold text-muted-theme mb-1">
+                E-mail da conta
+              </label>
+              <input
+                type="email"
+                name="email"
+                required
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="seu@email.com"
+                className="w-full rounded-xl subtle-surface border border-theme px-3.5 py-2.5 text-sm"
+              />
+            </div>
 
-          {mode === 'password' && (
             <div>
               <label className="block text-[11px] font-bold text-muted-theme mb-1">
                 Senha
               </label>
               <input
                 type="password"
+                name="password"
                 required
                 autoComplete="current-password"
                 value={password}
@@ -145,36 +152,69 @@ export default function LoginPage() {
                 className="w-full rounded-xl subtle-surface border border-theme px-3.5 py-2.5 text-sm"
               />
             </div>
-          )}
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full py-3 px-4 rounded-2xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-sm transition disabled:opacity-60 shadow-sm"
-          >
-            {loading
-              ? 'Entrando...'
-              : mode === 'password'
-              ? 'Entrar com E-mail e Senha'
-              : 'Enviar link de acesso no E-mail'}
-          </button>
-
-          <div className="text-center">
             <button
-              type="button"
-              onClick={() => {
-                setMode((m) => (m === 'password' ? 'otp' : 'password'));
-                setError(null);
-                setInfoMsg(null);
-              }}
-              className="text-[11px] font-semibold text-teal-600 dark:text-teal-400 hover:underline"
+              type="submit"
+              disabled={loading}
+              className="w-full py-3 px-4 rounded-2xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-sm transition disabled:opacity-60 shadow-sm"
             >
-              {mode === 'password'
-                ? 'Prefiro receber um link de acesso por e-mail'
-                : 'Voltar para login com senha'}
+              {loading ? 'Entrando...' : 'Entrar com E-mail e Senha'}
             </button>
-          </div>
-        </form>
+
+            <div className="text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('otp');
+                  setError(null);
+                  setInfoMsg(null);
+                }}
+                className="text-[11px] font-semibold text-teal-600 dark:text-teal-400 hover:underline"
+              >
+                Prefiro receber um link de acesso por e-mail
+              </button>
+            </div>
+          </form>
+        ) : (
+          <form onSubmit={handleOtpLogin} className="space-y-3 text-left">
+            <div>
+              <label className="block text-[11px] font-bold text-muted-theme mb-1">
+                E-mail da conta
+              </label>
+              <input
+                type="email"
+                required
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="seu@email.com"
+                className="w-full rounded-xl subtle-surface border border-theme px-3.5 py-2.5 text-sm"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-3 px-4 rounded-2xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-sm transition disabled:opacity-60 shadow-sm"
+            >
+              {loading ? 'Enviando...' : 'Enviar link de acesso no E-mail'}
+            </button>
+
+            <div className="text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('password');
+                  setError(null);
+                  setInfoMsg(null);
+                }}
+                className="text-[11px] font-semibold text-teal-600 dark:text-teal-400 hover:underline"
+              >
+                Voltar para login com senha
+              </button>
+            </div>
+          </form>
+        )}
 
         <div className="flex items-center gap-3">
           <div className="h-px flex-1 bg-[var(--border-main)]" />
