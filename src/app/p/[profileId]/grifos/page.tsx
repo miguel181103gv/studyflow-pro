@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useProfile } from '@/components/ProfileProvider';
 import { DictionaryText } from '@/components/DictionaryText';
+import { RichHighlightText, extractFormattedClipboardText } from '@/components/RichHighlightText';
 import { CLOUD_SYNC_EVENT } from '@/lib/cloudSync';
 import { HIGHLIGHT_STYLES, parseLeiSecaBlocks, type HighlightTone } from '@/lib/leiSecaParser';
 import {
@@ -15,6 +16,9 @@ import {
   ArrowUpRight,
   StickyNote,
   BookOpen,
+  Pencil,
+  Check,
+  X,
 } from 'lucide-react';
 
 interface FormattedNote {
@@ -28,6 +32,7 @@ interface TopicNoteItem {
   title?: string;
   rawText: string;
   formatted: FormattedNote | null;
+  images?: string[];
 }
 
 interface TopicNoteRecord {
@@ -51,6 +56,7 @@ const HIGHLIGHT_PRIORITIES = [
     key: 'baixa',
     label: 'Baixa',
     icon: '●',
+    bg: '#dcfce7',
     border: '#4ADE80',
     cardClass: 'bg-emerald-500/[0.06]',
     badgeClass: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-200 border border-emerald-500/25',
@@ -59,6 +65,7 @@ const HIGHLIGHT_PRIORITIES = [
     key: 'media',
     label: 'Média',
     icon: '▲',
+    bg: '#fef3c7',
     border: '#FBBF24',
     cardClass: 'bg-amber-500/[0.06]',
     badgeClass: 'bg-amber-500/15 text-amber-800 dark:text-amber-200 border border-amber-500/25',
@@ -67,6 +74,7 @@ const HIGHLIGHT_PRIORITIES = [
     key: 'alta',
     label: 'Alta',
     icon: '🔥',
+    bg: '#fee2e2',
     border: '#F87171',
     cardClass: 'bg-rose-500/[0.06]',
     badgeClass: 'bg-rose-500/15 text-rose-700 dark:text-rose-200 border border-rose-500/30',
@@ -77,10 +85,13 @@ const HIGHLIGHT_INFO_STYLE = {
   key: 'info',
   label: 'Informativa',
   icon: 'ℹ',
+  bg: '#dbeafe',
   border: '#60A5FA',
   cardClass: 'bg-blue-500/[0.06]',
   badgeClass: 'bg-blue-500/15 text-blue-700 dark:text-blue-200 border border-blue-500/25',
 };
+
+const EDITABLE_HIGHLIGHT_OPTIONS = [...HIGHLIGHT_PRIORITIES, HIGHLIGHT_INFO_STYLE];
 
 function getHighlightStyle(color: string) {
   const c = (color || '').toLowerCase().trim();
@@ -101,7 +112,7 @@ function getHighlightStyle(color: string) {
 
 function getTopicNoteItems(rec?: TopicNoteRecord): TopicNoteItem[] {
   if (rec?.items && Array.isArray(rec.items) && rec.items.length > 0) {
-    return rec.items.filter((it) => Boolean(it.rawText?.trim() || it.formatted));
+    return rec.items.filter((it) => Boolean(it.rawText?.trim() || it.formatted || (it.images && it.images.length > 0)));
   }
   if (rec?.rawText?.trim() || rec?.formatted) {
     return [
@@ -117,7 +128,38 @@ function getTopicNoteItems(rec?: TopicNoteRecord): TopicNoteItem[] {
 }
 
 export default function GrifosEAnotacoesPage() {
-  const { profile, subjects, topics, highlights, deleteHighlight } = useProfile();
+  const { profile, subjects, topics, highlights, updateHighlight, deleteHighlight } = useProfile();
+
+  const [editingHlId, setEditingHlId] = useState<string | null>(null);
+  const [editHlText, setEditHlText] = useState('');
+  const [editHlNote, setEditHlNote] = useState('');
+  const [editHlColor, setEditHlColor] = useState('#fef3c7');
+  const [editHlPage, setEditHlPage] = useState('1');
+  const [savingHl, setSavingHl] = useState(false);
+
+  function startEditHighlight(h: { id: string; text: string; note?: string; color: string; page_number?: number }) {
+    setEditingHlId(h.id);
+    setEditHlText(h.text || '');
+    setEditHlNote(h.note || '');
+    setEditHlColor(getHighlightStyle(h.color).bg);
+    setEditHlPage(String(h.page_number || 1));
+  }
+
+  async function saveEditHighlight(id: string) {
+    if (!editHlText.trim()) return;
+    setSavingHl(true);
+    try {
+      await updateHighlight(id, {
+        text: editHlText.trim(),
+        note: editHlNote.trim(),
+        color: editHlColor,
+        page_number: Math.max(0, parseInt(editHlPage, 10) || 0),
+      });
+      setEditingHlId(null);
+    } finally {
+      setSavingHl(false);
+    }
+  }
 
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>('');
   const [kindFilter, setKindFilter] = useState<'all' | 'highlights' | 'notes' | 'lei_seca'>('all');
@@ -546,43 +588,135 @@ export default function GrifosEAnotacoesPage() {
                         <div className="space-y-2">
                           {tg.highlights.map((h) => {
                             const st = getHighlightStyle(h.color);
+                            const isEditing = editingHlId === h.id;
                             return (
                               <div
                                 key={h.id}
-                                className={`rounded-2xl p-3.5 border border-theme border-l-4 ${st.cardClass} space-y-1.5`}
+                                className={`rounded-2xl p-3.5 border border-theme border-l-4 ${st.cardClass} space-y-2`}
                                 style={{ borderLeftColor: st.border }}
                               >
-                                <div className="flex items-center justify-between gap-2">
-                                  <span
-                                    className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${st.badgeClass}`}
+                                {isEditing ? (
+                                  <form
+                                    onSubmit={(e) => {
+                                      e.preventDefault();
+                                      void saveEditHighlight(h.id);
+                                    }}
+                                    className="space-y-2.5"
                                   >
-                                    <span>{st.icon}</span>
-                                    <span>{st.label}</span>
-                                  </span>
-                                  <div className="flex items-center gap-2">
-                                    {h.page_number ? (
-                                      <span className="text-[10px] font-semibold text-muted-theme">
-                                        Pág. {h.page_number}
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        {EDITABLE_HIGHLIGHT_OPTIONS.map((opt) => (
+                                          <button
+                                            key={opt.key}
+                                            type="button"
+                                            onClick={() => setEditHlColor(opt.bg)}
+                                            className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition inline-flex items-center gap-1 ${
+                                              editHlColor === opt.bg
+                                                ? `${opt.badgeClass} ring-2 ring-teal-500/60`
+                                                : 'subtle-surface border-theme text-muted-theme'
+                                            }`}
+                                          >
+                                            <span>{opt.icon}</span>
+                                            <span>{opt.label}</span>
+                                          </button>
+                                        ))}
+                                      </div>
+                                      <div className="flex items-center gap-1.5">
+                                        <span className="text-[10px] font-semibold text-muted-theme">Pág.</span>
+                                        <input
+                                          type="number"
+                                          min={0}
+                                          value={editHlPage}
+                                          onChange={(e) => setEditHlPage(e.target.value)}
+                                          className="w-16 rounded-lg subtle-surface border border-theme px-2 py-1 text-xs font-semibold"
+                                        />
+                                      </div>
+                                    </div>
+                                    <textarea
+                                      rows={3}
+                                      required
+                                      value={editHlText}
+                                      onChange={(e) => setEditHlText(e.target.value)}
+                                      onPaste={(e) => {
+                                        const formatted = extractFormattedClipboardText(e);
+                                        if (formatted) {
+                                          e.preventDefault();
+                                          const el = e.currentTarget;
+                                          const start = el.selectionStart ?? editHlText.length;
+                                          const end = el.selectionEnd ?? editHlText.length;
+                                          setEditHlText(editHlText.slice(0, start) + formatted + editHlText.slice(end));
+                                        }
+                                      }}
+                                      placeholder="Texto do grifo (use **negrito** para destacar)..."
+                                      className="w-full rounded-xl bg-[var(--bg-card)] border border-theme px-3 py-2 text-xs leading-relaxed resize-y"
+                                    />
+                                    <input
+                                      type="text"
+                                      value={editHlNote}
+                                      onChange={(e) => setEditHlNote(e.target.value)}
+                                      placeholder="Nota / comentário opcional..."
+                                      className="w-full rounded-xl bg-[var(--bg-card)] border border-theme px-3 py-1.5 text-xs"
+                                    />
+                                    <div className="flex justify-end gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingHlId(null)}
+                                        className="px-3 py-1.5 rounded-xl subtle-surface text-xs font-semibold inline-flex items-center gap-1"
+                                      >
+                                        <X className="w-3.5 h-3.5" />
+                                        Cancelar
+                                      </button>
+                                      <button
+                                        type="submit"
+                                        disabled={savingHl || !editHlText.trim()}
+                                        className="px-3.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                                      >
+                                        <Check className="w-3.5 h-3.5" />
+                                        {savingHl ? 'Salvando...' : 'Salvar'}
+                                      </button>
+                                    </div>
+                                  </form>
+                                ) : (
+                                  <>
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span
+                                        className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md ${st.badgeClass}`}
+                                      >
+                                        <span>{st.icon}</span>
+                                        <span>{st.label}</span>
                                       </span>
-                                    ) : null}
-                                    <button
-                                      type="button"
-                                      onClick={() => void deleteHighlight(h.id)}
-                                      title="Apagar grifo"
-                                      className="p-1 rounded-lg text-muted-theme hover:text-rose-500 transition"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
-                                </div>
-                                <p className="text-xs sm:text-[13px] leading-relaxed whitespace-pre-wrap">
-                                  <DictionaryText text={h.text} />
-                                </p>
-                                {h.note && h.note.trim() && (
-                                  <p className="text-[11px] text-muted-theme pt-1 border-t border-theme/50 whitespace-pre-wrap">
-                                    <strong className="text-[var(--text-main)]">Nota:</strong>{' '}
-                                    <DictionaryText text={h.note} />
-                                  </p>
+                                      <div className="flex items-center gap-1">
+                                        {h.page_number ? (
+                                          <span className="text-[10px] font-semibold text-muted-theme mr-1">
+                                            Pág. {h.page_number}
+                                          </span>
+                                        ) : null}
+                                        <button
+                                          type="button"
+                                          onClick={() => startEditHighlight(h)}
+                                          title="Editar grifo"
+                                          className="p-1 rounded-lg text-muted-theme hover:text-teal-500 transition"
+                                        >
+                                          <Pencil className="w-3.5 h-3.5" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => void deleteHighlight(h.id)}
+                                          title="Apagar grifo"
+                                          className="p-1 rounded-lg text-muted-theme hover:text-rose-500 transition"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      </div>
+                                    </div>
+                                    <RichHighlightText text={h.text} className="text-xs sm:text-[13px]" />
+                                    {h.note && h.note.trim() && (
+                                      <p className="text-[11px] text-muted-theme pt-1 border-t border-theme/50 whitespace-pre-wrap">
+                                        <strong className="text-[var(--text-main)]">Nota:</strong>{' '}
+                                        <DictionaryText text={h.note} />
+                                      </p>
+                                    )}
+                                  </>
                                 )}
                               </div>
                             );
@@ -630,10 +764,20 @@ export default function GrifosEAnotacoesPage() {
                                     </div>
                                   ))}
                                 </div>
-                              ) : (
+                              ) : n.item.rawText?.trim() ? (
                                 <p className="text-xs leading-relaxed whitespace-pre-wrap">
                                   <DictionaryText text={n.item.rawText} />
                                 </p>
+                              ) : null}
+                              {n.item.images && n.item.images.length > 0 && (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                                  {n.item.images.map((src, iIdx) => (
+                                    <RichHighlightText
+                                      key={iIdx}
+                                      text={`![Imagem ${iIdx + 1}](${src})`}
+                                    />
+                                  ))}
+                                </div>
                               )}
                             </div>
                           ))}

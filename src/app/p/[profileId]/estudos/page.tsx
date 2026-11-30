@@ -6,6 +6,8 @@ import { useAiProviderName } from '@/lib/useAiProvider';
 import { useProfile } from '@/components/ProfileProvider';
 import { CLOUD_SYNC_EVENT, pushQuestionsToCloud, pushTopicNotesToCloud } from '@/lib/cloudSync';
 import { DictionaryText } from '@/components/DictionaryText';
+import { RichHighlightText, extractFormattedClipboardText } from '@/components/RichHighlightText';
+import { compressImageFileToDataUrl, getImageFileFromClipboard } from '@/lib/imageCompress';
 import { ExplainForChildButton } from '@/components/ExplainForChildButton';
 import { useGlobal } from '@/components/GlobalProvider';
 import { createClient } from '@/lib/supabase/client';
@@ -42,6 +44,7 @@ import {
   AlertTriangle,
   PauseCircle,
   PlayCircle,
+  ImagePlus,
 } from 'lucide-react';
 
 type Difficulty = 'facil' | 'medio' | 'dificil';
@@ -57,6 +60,7 @@ interface TopicNoteItem {
   title?: string;
   rawText: string;
   formatted: FormattedNote | null;
+  images?: string[];
 }
 
 interface TopicNoteRecord {
@@ -83,7 +87,7 @@ function getTopicNoteItems(rec?: TopicNoteRecord): TopicNoteItem[] {
 }
 
 function hasAnyTopicNoteContent(rec?: TopicNoteRecord): boolean {
-  return getTopicNoteItems(rec).some((it) => Boolean(it.rawText?.trim() || it.formatted));
+  return getTopicNoteItems(rec).some((it) => Boolean(it.rawText?.trim() || it.formatted || (it.images && it.images.length > 0)));
 }
 
 interface FoundVideo {
@@ -292,6 +296,7 @@ export default function ProgressoEditalPage() {
     updateTopicPdf,
     updateTopicVideo,
     addHighlight,
+    updateHighlight,
     deleteHighlight,
     stopwatch,
   } = useProfile();
@@ -465,6 +470,13 @@ export default function ProgressoEditalPage() {
   const [foundVideos, setFoundVideos] = useState<FoundVideo[]>([]);
   const [videoIdx, setVideoIdx] = useState(0);
   const [hlText, setHlText] = useState('');
+  const [hlImages, setHlImages] = useState<string[]>([]);
+  const [zoomImageSrc, setZoomImageSrc] = useState<string | null>(null);
+  const [editingHlId, setEditingHlId] = useState<string | null>(null);
+  const [editHlText, setEditHlText] = useState('');
+  const [editHlNote, setEditHlNote] = useState('');
+  const [editHlColor, setEditHlColor] = useState('#fef3c7');
+  const [editHlPage, setEditHlPage] = useState('1');
   const [hlNote, setHlNote] = useState('');
   const [hlPage, setHlPage] = useState('1');
   const [hlColor, setHlColor] = useState('#fef3c7');
@@ -1112,15 +1124,18 @@ export default function ProgressoEditalPage() {
 
   async function handleSaveHighlight(e: React.FormEvent) {
     e.preventDefault();
-    if (!activeTopicId || !hlText.trim()) return;
+    if (!activeTopicId || (!hlText.trim() && hlImages.length === 0)) return;
+    const imgMarkdown = hlImages.map((src, i) => `![Imagem ${i + 1}](${src})`).join('\n');
+    const combinedText = [hlText.trim(), imgMarkdown].filter(Boolean).join('\n\n');
     await addHighlight({
       topic_id: activeTopicId,
-      text: hlText.trim(),
+      text: combinedText,
       note: hlNote.trim(),
       color: hlColor,
       page_number: Math.max(1, Number(hlPage) || 1),
     });
     setHlText('');
+    setHlImages([]);
     setHlNote('');
   }
 
@@ -2838,6 +2853,32 @@ export default function ProgressoEditalPage() {
                             </div>
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
+                            <label className="px-3 py-1.5 rounded-xl subtle-surface border border-theme hover:border-teal-500/50 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition">
+                              <ImagePlus className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+                              + Imagem
+                              <input
+                                type="file"
+                                accept="image/*"
+                                multiple
+                                className="hidden"
+                                onChange={async (ev) => {
+                                  const files = Array.from(ev.target.files || []);
+                                  ev.target.value = '';
+                                  if (files.length === 0) return;
+                                  try {
+                                    const urls = await Promise.all(
+                                      files.map((f) => compressImageFileToDataUrl(f))
+                                    );
+                                    updateCurrentItem({
+                                      images: [...(rec.images || []), ...urls],
+                                    });
+                                    notify(`${urls.length} imagem(ns) adicionada(s) ao texto!`, 'success');
+                                  } catch {
+                                    notify('Não foi possível processar a imagem.', 'error');
+                                  }
+                                }}
+                              />
+                            </label>
                             <ExplainForChildButton
                               title={activeTopic.title}
                               content={
@@ -2917,12 +2958,65 @@ export default function ProgressoEditalPage() {
                                 rows={14}
                                 value={rec.rawText}
                                 onChange={(e) => updateCurrentItem({ rawText: e.target.value })}
-                                placeholder={`Cole aqui suas anotações, resumo, letra de lei ou texto da aula — depois clique em 'Formatar com ${aiName}' para deixar tudo organizado e separadinho!`}
+                                onPaste={async (ev) => {
+                                  const imgFile = getImageFileFromClipboard(ev);
+                                  if (imgFile) {
+                                    ev.preventDefault();
+                                    try {
+                                      const dataUrl = await compressImageFileToDataUrl(imgFile);
+                                      updateCurrentItem({
+                                        images: [...(rec.images || []), dataUrl],
+                                      });
+                                      notify('Imagem colada no texto!', 'success');
+                                    } catch {
+                                      notify('Erro ao colar imagem.', 'error');
+                                    }
+                                  }
+                                }}
+                                placeholder={`Cole aqui suas anotações, resumo, prints (Ctrl+V) ou texto da aula — depois clique em 'Formatar com ${aiName}' para deixar tudo organizado e separadinho!`}
                                 className="w-full rounded-2xl card-surface border border-slate-300 dark:border-slate-600 p-4 text-sm leading-relaxed"
                               />
                               <p className="text-[11px] text-muted-theme">
-                                Salvo automaticamente conforme você digita. Clique em <strong>Formatar com {aiName}</strong> para transformar em um resumo estruturado.
+                                Salvo automaticamente conforme você digita. Você também pode colar prints (Ctrl+V) ou usar <strong>+ Imagem</strong> para complementar o resumo.
                               </p>
+                            </div>
+                          )}
+
+                          {/* Imagens complementares do texto */}
+                          {rec.images && rec.images.length > 0 && (
+                            <div className="card-surface rounded-2xl p-4 space-y-2.5">
+                              <p className="text-xs font-bold text-muted-theme flex items-center gap-1.5">
+                                <ImagePlus className="w-3.5 h-3.5 text-teal-500" />
+                                Imagens complementares ({rec.images.length})
+                              </p>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                {rec.images.map((src, imgIdx) => (
+                                  <div
+                                    key={imgIdx}
+                                    className="relative group rounded-xl overflow-hidden border border-theme subtle-surface"
+                                  >
+                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                    <img
+                                      src={src}
+                                      alt={`Imagem ${imgIdx + 1}`}
+                                      onClick={() => setZoomImageSrc(src)}
+                                      title="Clique para ampliar"
+                                      className="w-full max-h-64 object-contain cursor-zoom-in bg-black/5 dark:bg-black/20"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const nextImgs = (rec.images || []).filter((_, i) => i !== imgIdx);
+                                        updateCurrentItem({ images: nextImgs });
+                                      }}
+                                      title="Remover imagem"
+                                      className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/60 hover:bg-rose-600 text-white opacity-80 group-hover:opacity-100 transition"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
                             </div>
                           )}
                         </div>
@@ -3040,12 +3134,52 @@ export default function ProgressoEditalPage() {
                 <form onSubmit={handleSaveHighlight} className="space-y-2">
                   <textarea
                     rows={2}
-                    required
+                    required={hlImages.length === 0}
                     value={hlText}
                     onChange={(e) => setHlText(e.target.value)}
-                    placeholder="Cole um trecho importante ou escreva seu resumo..."
+                    onPaste={async (e) => {
+                      const imgFile = getImageFileFromClipboard(e);
+                      if (imgFile) {
+                        e.preventDefault();
+                        try {
+                          const dataUrl = await compressImageFileToDataUrl(imgFile);
+                          setHlImages((prev) => [...prev, dataUrl]);
+                          notify('Imagem adicionada ao grifo!', 'success');
+                        } catch {
+                          notify('Erro ao colar imagem.', 'error');
+                        }
+                        return;
+                      }
+                      const formatted = extractFormattedClipboardText(e);
+                      if (formatted) {
+                        e.preventDefault();
+                        const el = e.currentTarget;
+                        const start = el.selectionStart ?? hlText.length;
+                        const end = el.selectionEnd ?? hlText.length;
+                        setHlText(hlText.slice(0, start) + formatted + hlText.slice(end));
+                      }
+                    }}
+                    placeholder="Cole um trecho (mantém negritos), um print (Ctrl+V) ou escreva seu grifo..."
                     className="w-full rounded-xl subtle-surface border border-theme p-2.5 text-xs"
                   />
+                  {hlImages.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {hlImages.map((src, idx) => (
+                        <div key={idx} className="relative rounded-xl overflow-hidden border border-theme w-24 h-20 subtle-surface">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={src} alt={`Prévia ${idx + 1}`} className="w-full h-full object-cover" />
+                          <button
+                            type="button"
+                            onClick={() => setHlImages((prev) => prev.filter((_, i) => i !== idx))}
+                            className="absolute top-1 right-1 p-0.5 rounded-md bg-black/70 text-white hover:bg-rose-600"
+                            title="Remover imagem"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   <div className="flex gap-2">
                     <input
                       value={hlNote}
@@ -3087,18 +3221,47 @@ export default function ProgressoEditalPage() {
                         );
                       })}
                     </div>
-                    <button
-                      type="submit"
-                      className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold"
-                    >
+                    <div className="flex items-center gap-1.5">
+                      <label
+                        title="Anexar imagem ao grifo (ou cole com Ctrl+V)"
+                        className="px-2.5 py-1.5 rounded-xl subtle-surface border border-theme hover:border-teal-500/50 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition"
+                      >
+                        <ImagePlus className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+                        Imagem
+                        <input
+                          type="file"
+                          accept="image/*"
+                          multiple
+                          className="hidden"
+                          onChange={async (ev) => {
+                            const files = Array.from(ev.target.files || []);
+                            ev.target.value = '';
+                            if (files.length === 0) return;
+                            try {
+                              const urls = await Promise.all(
+                                files.map((f) => compressImageFileToDataUrl(f))
+                              );
+                              setHlImages((prev) => [...prev, ...urls]);
+                            } catch {
+                              notify('Erro ao carregar imagem.', 'error');
+                            }
+                          }}
+                        />
+                      </label>
+                      <button
+                        type="submit"
+                        className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold"
+                      >
                       Salvar Grifo
-                    </button>
+                      </button>
+                    </div>
                   </div>
                 </form>
 
                 <div className="space-y-2 flex-1">
                   {activeHighlights.map((h) => {
                     const st = getHighlightStyle(h.color);
+                    const isEditing = editingHlId === h.id;
                     return (
                       <div
                         key={h.id}
@@ -3107,24 +3270,129 @@ export default function ProgressoEditalPage() {
                           borderLeftColor: st.border,
                         }}
                       >
-                        <button
-                          onClick={() => deleteHighlight(h.id)}
-                          aria-label="Excluir grifo"
-                          className="opacity-0 group-hover:opacity-100 absolute top-2.5 right-2.5 p-1 rounded subtle-surface hover:bg-rose-600 hover:text-white transition"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                        <span
-                          className={`inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider mb-1.5 px-2 py-0.5 rounded-md ${st.badgeClass}`}
-                        >
-                          <span>{st.icon}</span>
-                          <span>Prioridade {st.label}</span>
-                        </span>
-                        <p className="font-medium pr-5 leading-relaxed whitespace-pre-wrap"><DictionaryText text={h.text} /></p>
-                        <p className="mt-1.5 text-[10px] font-semibold text-muted-theme whitespace-pre-wrap">
-                          Pág. {h.page_number || 1}
-                          {h.note ? ` · ${h.note}` : ''}
-                        </p>
+                        {isEditing ? (
+                          <form
+                            onSubmit={async (ev) => {
+                              ev.preventDefault();
+                              if (!editHlText.trim()) return;
+                              await updateHighlight(h.id, {
+                                text: editHlText.trim(),
+                                note: editHlNote.trim(),
+                                color: editHlColor,
+                                page_number: Math.max(0, parseInt(editHlPage, 10) || 0),
+                              });
+                              setEditingHlId(null);
+                              notify('Grifo atualizado!', 'success');
+                            }}
+                            className="space-y-2"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <div className="flex items-center gap-1 flex-wrap">
+                                {[...HIGHLIGHT_PRIORITIES, HIGHLIGHT_INFO_STYLE].map((p) => (
+                                  <button
+                                    key={p.bg}
+                                    type="button"
+                                    onClick={() => setEditHlColor(p.bg)}
+                                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition ${
+                                      editHlColor === p.bg
+                                        ? `${p.badgeClass} ring-2 ring-teal-500/60`
+                                        : 'subtle-surface border-theme text-muted-theme'
+                                    }`}
+                                  >
+                                    {p.icon} {p.label}
+                                  </button>
+                                ))}
+                              </div>
+                              <input
+                                type="number"
+                                min={0}
+                                value={editHlPage}
+                                onChange={(e) => setEditHlPage(e.target.value)}
+                                placeholder="Pág."
+                                className="w-14 rounded-lg bg-[var(--bg-card)] border border-theme px-2 py-0.5 text-[11px]"
+                              />
+                            </div>
+                            <textarea
+                              rows={3}
+                              required
+                              value={editHlText}
+                              onChange={(e) => setEditHlText(e.target.value)}
+                              onPaste={(e) => {
+                                const formatted = extractFormattedClipboardText(e);
+                                if (formatted) {
+                                  e.preventDefault();
+                                  const el = e.currentTarget;
+                                  const start = el.selectionStart ?? editHlText.length;
+                                  const end = el.selectionEnd ?? editHlText.length;
+                                  setEditHlText(editHlText.slice(0, start) + formatted + editHlText.slice(end));
+                                }
+                              }}
+                              className="w-full rounded-xl bg-[var(--bg-card)] border border-theme px-2.5 py-1.5 text-xs leading-relaxed resize-y"
+                            />
+                            <input
+                              type="text"
+                              value={editHlNote}
+                              onChange={(e) => setEditHlNote(e.target.value)}
+                              placeholder="Nota opcional..."
+                              className="w-full rounded-xl bg-[var(--bg-card)] border border-theme px-2.5 py-1 text-xs"
+                            />
+                            <div className="flex justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setEditingHlId(null)}
+                                className="px-2.5 py-1 rounded-lg subtle-surface text-[11px] font-semibold"
+                              >
+                                Cancelar
+                              </button>
+                              <button
+                                type="submit"
+                                className="px-3 py-1 rounded-lg bg-teal-600 text-white text-[11px] font-bold"
+                              >
+                                Salvar
+                              </button>
+                            </div>
+                          </form>
+                        ) : (
+                          <>
+                            <div className="opacity-70 group-hover:opacity-100 absolute top-2.5 right-2.5 flex items-center gap-1 transition">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingHlId(h.id);
+                                  setEditHlText(h.text || '');
+                                  setEditHlNote(h.note || '');
+                                  setEditHlColor(st.bg);
+                                  setEditHlPage(String(h.page_number || 1));
+                                }}
+                                aria-label="Editar grifo"
+                                title="Editar grifo"
+                                className="p-1 rounded subtle-surface hover:bg-teal-600 hover:text-white transition"
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteHighlight(h.id)}
+                                aria-label="Excluir grifo"
+                                title="Excluir grifo"
+                                className="p-1 rounded subtle-surface hover:bg-rose-600 hover:text-white transition"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                            <span
+                              className={`inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider mb-1.5 px-2 py-0.5 rounded-md ${st.badgeClass}`}
+                            >
+                              <span>{st.icon}</span>
+                              <span>Prioridade {st.label}</span>
+                            </span>
+                            <RichHighlightText text={h.text} className="pr-12 text-xs" />
+                            <p className="mt-1.5 text-[10px] font-semibold text-muted-theme whitespace-pre-wrap">
+                              Pág. {h.page_number || 1}
+                              {h.note ? ` · ${h.note}` : ''}
+                            </p>
+                          </>
+                        )}
                       </div>
                     );
                   })}
@@ -3135,6 +3403,29 @@ export default function ProgressoEditalPage() {
           </div>
         </div>
       )}
+      {zoomImageSrc && (
+        <div
+          className="fixed inset-0 z-[90] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setZoomImageSrc(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setZoomImageSrc(null)}
+            className="absolute top-4 right-4 p-2 rounded-xl bg-white/15 hover:bg-white/25 text-white"
+            aria-label="Fechar imagem"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={zoomImageSrc}
+            alt="Imagem ampliada"
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[90vh] max-w-[92vw] rounded-2xl shadow-2xl object-contain"
+          />
+        </div>
+      )}
+
       {/* Modal de Proteção & Migração de Materiais (Grifos, PDFs, Vídeos, Textos, Flashcards) */}
       {pendingDelete && (
         <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">

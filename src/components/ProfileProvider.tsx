@@ -95,6 +95,7 @@ interface ProfileContextValue {
   updateTopicPdf: (topicId: string, pdfPath: string | null, pdfName: string | null) => Promise<void>;
   updateTopicVideo: (topicId: string, videoUrl: string | null) => Promise<void>;
   addHighlight: (payload: Omit<TopicHighlight, 'id' | 'user_id' | 'profile_id' | 'created_at'>) => Promise<void>;
+  updateHighlight: (id: string, patch: Partial<Pick<TopicHighlight, 'text' | 'color' | 'note' | 'page_number'>>) => Promise<void>;
   deleteHighlight: (id: string) => Promise<void>;
 
   addStudyLog: (
@@ -1164,6 +1165,17 @@ export function ProfileProvider({
     });
   };
 
+  const updateHighlight = async (
+    id: string,
+    patch: Partial<Pick<TopicHighlight, 'text' | 'color' | 'note' | 'page_number'>>
+  ) => {
+    setHighlights((prev) => prev.map((h) => (h.id === id ? { ...h, ...patch } : h)));
+    await withSync(async () => {
+      const supabase = createClient();
+      await supabase.from('topic_highlights').update(patch).eq('id', id);
+    });
+  };
+
   const deleteHighlight = async (id: string) => {
     setHighlights((prev) => prev.filter((h) => h.id !== id));
     await withSync(async () => {
@@ -1708,6 +1720,7 @@ export function ProfileProvider({
         updateTopicPdf,
         updateTopicVideo,
         addHighlight,
+        updateHighlight,
         deleteHighlight,
         addStudyLog,
         deleteStudyLog,
