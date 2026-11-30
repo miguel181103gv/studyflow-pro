@@ -189,7 +189,7 @@ export default function GrifosEAnotacoesPage() {
     return out;
   }, [topicNotesMap, topicMap]);
 
-  // Estruturar grifos e anotações da Lei Seca
+  // Estruturar grifos e anotações reais da Lei Seca (ignorando nota automática de download)
   const allLeiSecaEntries = useMemo(() => {
     const out: {
       articleId: string;
@@ -197,25 +197,49 @@ export default function GrifosEAnotacoesPage() {
       lawName: string;
       title: string;
       note: string;
-      highlightedBlocks: { id: string; marker: string; body: string; tone: HighlightTone }[];
+      articlePreview: string;
+      highlightedBlocks: {
+        id: string;
+        parentArt: string;
+        marker: string;
+        body: string;
+        tone: HighlightTone;
+      }[];
     }[] = [];
+
+    const isAutoDownloadNote = (s: string) =>
+      /^baixado automaticamente da internet/i.test(s.trim());
 
     for (const art of leiSecaArticles) {
       if (art.subjectId && !subjectMap.has(art.subjectId)) continue;
       const hlMap = art.highlights || {};
       const activeHlKeys = Object.keys(hlMap).filter((k) => hlMap[k] && hlMap[k] !== 'none');
-      const noteText = (art.note || '').trim();
+      const rawNote = (art.note || '').trim();
+      const noteText = rawNote && !isAutoDownloadNote(rawNote) ? rawNote : '';
       if (activeHlKeys.length === 0 && !noteText) continue;
 
-      const blocks = activeHlKeys.length > 0 ? parseLeiSecaBlocks(art.rawText || '') : [];
-      const highlightedBlocks = blocks
-        .filter((b) => hlMap[b.id] && hlMap[b.id] !== 'none')
-        .map((b) => ({
-          id: b.id,
-          marker: b.marker,
-          body: b.body,
-          tone: hlMap[b.id],
-        }));
+      const blocks = parseLeiSecaBlocks(art.rawText || '', art.lawName || 'LEI');
+      let currentArtMarker = '';
+      const highlightedBlocks: {
+        id: string;
+        parentArt: string;
+        marker: string;
+        body: string;
+        tone: HighlightTone;
+      }[] = [];
+
+      for (const b of blocks) {
+        if (b.kind === 'artigo') currentArtMarker = b.marker;
+        if (hlMap[b.id] && hlMap[b.id] !== 'none') {
+          highlightedBlocks.push({
+            id: b.id,
+            parentArt: b.kind === 'artigo' ? '' : currentArtMarker,
+            marker: b.marker,
+            body: b.body,
+            tone: hlMap[b.id],
+          });
+        }
+      }
 
       if (highlightedBlocks.length === 0 && !noteText) continue;
       out.push({
@@ -224,6 +248,7 @@ export default function GrifosEAnotacoesPage() {
         lawName: art.lawName || 'Lei Seca',
         title: art.title || '',
         note: noteText,
+        articlePreview: (art.rawText || '').trim(),
         highlightedBlocks,
       });
     }
@@ -666,15 +691,20 @@ export default function GrifosEAnotacoesPage() {
                         </div>
                       </div>
 
-                      {entry.highlightedBlocks.length > 0 && (
+                      {entry.highlightedBlocks.length > 0 ? (
                         <div className="space-y-1.5">
                           {entry.highlightedBlocks.map((b) => {
                             const st = HIGHLIGHT_STYLES[b.tone] || HIGHLIGHT_STYLES.yellow;
                             return (
                               <div
                                 key={b.id}
-                                className={`rounded-xl px-3 py-2 border text-xs leading-relaxed ${st.bg} ${st.border}`}
+                                className={`rounded-xl px-3 py-2.5 border text-xs leading-relaxed ${st.bg} ${st.border}`}
                               >
+                                {b.parentArt && (
+                                  <span className="inline-flex items-center px-1.5 py-0.5 mr-1.5 rounded-md bg-teal-600/20 text-teal-700 dark:text-teal-300 text-[10px] font-extrabold">
+                                    {b.parentArt}
+                                  </span>
+                                )}
                                 {b.marker && (
                                   <span className="font-extrabold mr-1.5">{b.marker}</span>
                                 )}
@@ -683,14 +713,23 @@ export default function GrifosEAnotacoesPage() {
                             );
                           })}
                         </div>
-                      )}
+                      ) : entry.articlePreview ? (
+                        <div className="rounded-xl px-3.5 py-2.5 border border-theme bg-[var(--bg-card)] text-xs leading-relaxed whitespace-pre-wrap">
+                          <DictionaryText text={entry.articlePreview} />
+                        </div>
+                      ) : null}
 
                       {entry.note && (
                         <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 px-3 py-2 text-xs flex items-start gap-2">
                           <StickyNote className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5" />
-                          <p className="whitespace-pre-wrap leading-relaxed">
-                            <DictionaryText text={entry.note} />
-                          </p>
+                          <div>
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-300 mb-0.5">
+                              Sua anotação
+                            </p>
+                            <p className="whitespace-pre-wrap leading-relaxed">
+                              <DictionaryText text={entry.note} />
+                            </p>
+                          </div>
                         </div>
                       )}
                     </div>
