@@ -193,8 +193,9 @@ export default function CicloPage() {
     e.preventDefault();
     if (!modalSubjectId) return;
     const subHasTopics = topics.some((t) => t.subject_id === modalSubjectId);
-    if (subHasTopics && modalSelectedTopicIds.length === 0) {
-      notify('Selecione o(s) tópico(s) estudado(s) nesta sessão.', 'error');
+    const isQuestionsOnly = modalMethod === 'Questões';
+    if (!isQuestionsOnly && subHasTopics && modalSelectedTopicIds.length === 0) {
+      notify('Selecione o(s) tópico(s) estudado(s) nesta sessão (ou mude o método para "Questões").', 'error');
       return;
     }
     setSaving(true);
@@ -917,16 +918,32 @@ export default function CicloPage() {
                       <label className="text-xs font-semibold text-muted-theme">
                         Tópicos estudados nesta sessão ({modalSelectedTopicIds.length} selecionado
                         {modalSelectedTopicIds.length === 1 ? '' : 's'})
+                        {modalMethod === 'Questões' && (
+                          <span className="ml-1.5 text-[10px] font-bold text-teal-600 dark:text-teal-400">
+                            · Opcional p/ Questões
+                          </span>
+                        )}
                       </label>
-                      {nextTwoIds.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setModalSelectedTopicIds(nextTwoIds)}
-                          className="text-[11px] font-bold text-teal-600 dark:text-teal-400 hover:underline"
-                        >
-                          Selecionar os {nextTwoIds.length} previstos da Agenda
-                        </button>
-                      )}
+                      <div className="flex items-center gap-2.5">
+                        {modalSelectedTopicIds.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setModalSelectedTopicIds([])}
+                            className="text-[11px] font-semibold text-muted-theme hover:text-rose-500 hover:underline"
+                          >
+                            Limpar (geral)
+                          </button>
+                        )}
+                        {nextTwoIds.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setModalSelectedTopicIds(nextTwoIds)}
+                            className="text-[11px] font-bold text-teal-600 dark:text-teal-400 hover:underline"
+                          >
+                            Selecionar os {nextTwoIds.length} previstos da Agenda
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     {orderedList.length === 0 ? (

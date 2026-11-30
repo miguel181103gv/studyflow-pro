@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useProfile } from '@/components/ProfileProvider';
 import { CLOUD_SYNC_EVENT, pushLeiSecaToCloud } from '@/lib/cloudSync';
@@ -210,6 +210,7 @@ function LegalBlocksView({
   articleId?: string;
   targetArtNum?: string;
 }) {
+  const [blockLimit, setBlockLimit] = useState(45);
   if (blocks.length === 0) return null;
 
   const visibleBlocks = (() => {
@@ -230,9 +231,14 @@ function LegalBlocksView({
     return out.length > 0 ? out : blocks;
   })();
 
+  const effectiveBlocks =
+    targetArtNum || onlyFavorites || visibleBlocks.length <= blockLimit
+      ? visibleBlocks
+      : visibleBlocks.slice(0, blockLimit);
+
   return (
     <div className="space-y-2">
-      {visibleBlocks.map((b) => {
+      {effectiveBlocks.map((b) => {
         const tone: HighlightTone = highlights?.[b.id] || 'none';
         const style = HIGHLIGHT_STYLES[tone];
 
@@ -474,6 +480,24 @@ function LegalBlocksView({
           </div>
         );
       })}
+      {!targetArtNum && !onlyFavorites && visibleBlocks.length > blockLimit && (
+        <div className="pt-2 flex items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={() => setBlockLimit((v) => v + 45)}
+            className="px-4 py-2 rounded-xl subtle-surface border border-theme text-xs font-bold hover:border-teal-500/50 transition"
+          >
+            Mostrar mais ({Math.min(45, visibleBlocks.length - blockLimit)} de {visibleBlocks.length - blockLimit} restantes)
+          </button>
+          <button
+            type="button"
+            onClick={() => setBlockLimit(visibleBlocks.length)}
+            className="px-3 py-2 rounded-xl subtle-surface text-xs font-semibold text-muted-theme hover:text-[var(--text-main)]"
+          >
+            Ver tudo
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -920,6 +944,27 @@ export default function LeiSecaPage() {
 
   // Recolher/Expandir
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
+  const [visibleArticleCount, setVisibleArticleCount] = useState(20);
+  const autoCollapsedLegacyRef = React.useRef(false);
+
+  useEffect(() => {
+    setVisibleArticleCount(20);
+  }, [selectedLaw, statusFilter, searchQuery, themeMatchedIds]);
+
+  useEffect(() => {
+    if (autoCollapsedLegacyRef.current || articles.length === 0) return;
+    const isLegacy =
+      typeof document !== 'undefined' &&
+      document.documentElement.getAttribute('data-legacy-safari') === '1';
+    if (isLegacy && articles.length > 2) {
+      autoCollapsedLegacyRef.current = true;
+      const next: Record<string, boolean> = {};
+      articles.forEach((a) => {
+        if (a.id !== highlightedArticleId) next[a.id] = true;
+      });
+      setCollapsedIds(next);
+    }
+  }, [articles, highlightedArticleId]);
 
   // Modal Adicionar / Editar
   const [showForm, setShowForm] = useState(false);
@@ -1925,10 +1970,16 @@ export default function LeiSecaPage() {
         </div>
       ) : (
         <div className="space-y-2.5">
-          {filteredArticles.map((art) => {
+          {(() => {
+            const hiIdx = highlightedArticleId
+              ? filteredArticles.findIndex((a) => a.id === highlightedArticleId)
+              : -1;
+            const limit = Math.max(visibleArticleCount, hiIdx >= 0 ? hiIdx + 1 : 0);
+            return filteredArticles.slice(0, limit);
+          })().map((art) => {
             const sub = subjectMap.get(art.subjectId);
-            const blocks = parseLeiSecaBlocks(art.rawText, art.lawName || 'LEI');
             const isCollapsed = Boolean(collapsedIds[art.id]);
+            const blocks = !isCollapsed ? parseLeiSecaBlocks(art.rawText, art.lawName || 'LEI') : [];
             const artBlocks = blocks.filter((b) => b.kind === 'artigo' && /^Art\./i.test(b.marker));
             const incisoCount = blocks.filter((b) => b.kind === 'inciso').length;
             const parCount = blocks.filter((b) => b.kind === 'paragrafo').length;
@@ -2150,6 +2201,24 @@ export default function LeiSecaPage() {
               </div>
             );
           })}
+          {filteredArticles.length > visibleArticleCount && (
+            <div className="pt-3 flex items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => setVisibleArticleCount((v) => v + 20)}
+                className="px-5 py-2.5 rounded-2xl card-surface border border-theme hover:border-teal-500/50 text-xs font-bold transition"
+              >
+                Mostrar mais ({Math.min(20, filteredArticles.length - visibleArticleCount)} de {filteredArticles.length - visibleArticleCount} restantes)
+              </button>
+              <button
+                type="button"
+                onClick={() => setVisibleArticleCount(filteredArticles.length)}
+                className="px-4 py-2.5 rounded-2xl subtle-surface text-xs font-semibold text-muted-theme hover:text-[var(--text-main)]"
+              >
+                Mostrar todos ({filteredArticles.length})
+              </button>
+            </div>
+          )}
         </div>
       )}
 
