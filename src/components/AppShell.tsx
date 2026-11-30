@@ -110,6 +110,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
       { href: '/flashcards', label: 'Flashcards', icon: Layers, badgeKey: 'flashcards' },
       { href: '/questoes', label: 'Questões (Quiz)', icon: ListChecks },
       { href: '/erros', label: 'Caderno de Erros', icon: AlertTriangle },
+      { href: '/grifos', label: 'Grifos & Anotações', icon: Highlighter },
       { href: '/dicionario', label: 'Dicionário', icon: BookA },
     ],
   },

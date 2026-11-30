@@ -444,8 +444,8 @@ ${q.statement}`;
                     </span>
                   </div>
                   <Link
-                    href={`/p/${profile?.id}/estudos?subject=${encodeURIComponent(rev.subject_id)}&topic=${encodeURIComponent(rev.topic_id)}`}
-                    title="Abrir este tópico no Edital Verticalizado"
+                    href={`/p/${profile?.id}/questoes?subject=${encodeURIComponent(rev.subject_id)}&topic=${encodeURIComponent(rev.topic_id)}`}
+                    title="Abrir questões deste tópico"
                     className="font-semibold text-sm hover:text-teal-500 hover:underline transition inline-block"
                   >
                     {topic?.title || 'Tópico'}

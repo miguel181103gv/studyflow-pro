@@ -9,7 +9,8 @@ export type CloudSyncScope =
   | 'questions'
   | 'lei-seca'
   | 'agenda'
-  | 'simulados-gen';
+  | 'simulados-gen'
+  | 'standby';
 
 export function dispatchCloudSync(scope: CloudSyncScope) {
   if (typeof window === 'undefined') return;
@@ -527,4 +528,95 @@ export function mergeGeneratedSimuladosFromCloud(
     pushGeneratedSimuladosToCloud(userId, profileId);
   }
   dispatchCloudSync('simulados-gen');
+}
+
+// ---------------------------------------------------------------------------
+// 6. MATÉRIAS EM STANDBY (PÓS-EDITAL)
+// ---------------------------------------------------------------------------
+interface StandbySyncData {
+  ids: string[];
+  updatedAt: number;
+}
+
+export function readStandbySubjectIds(profileId: string): string[] {
+  const data = safeReadJson<StandbySyncData | string[]>(
+    `sf_standby_subjects_${profileId}`,
+    { ids: [], updatedAt: 0 }
+  );
+  if (Array.isArray(data)) return data;
+  return Array.isArray(data?.ids) ? data.ids : [];
+}
+
+export function writeStandbySubjectIds(
+  profileId: string,
+  ids: string[],
+  updatedAt = Date.now()
+) {
+  const clean = Array.from(new Set(ids.filter(Boolean)));
+  safeWriteJson(`sf_standby_subjects_${profileId}`, { ids: clean, updatedAt });
+}
+
+export function pushStandbySubjectsToCloud(userId: string, profileId: string) {
+  if (!userId || !profileId) return;
+  schedulePush(`standby:${profileId}`, async () => {
+    const raw = safeReadJson<StandbySyncData | string[]>(
+      `sf_standby_subjects_${profileId}`,
+      { ids: [], updatedAt: Date.now() }
+    );
+    const payload: StandbySyncData = Array.isArray(raw)
+      ? { ids: raw, updatedAt: Date.now() }
+      : {
+          ids: Array.isArray(raw?.ids) ? raw.ids : [],
+          updatedAt: typeof raw?.updatedAt === 'number' ? raw.updatedAt : Date.now(),
+        };
+    await upsertSyncRow(
+      userId,
+      profileId,
+      '__SYNC_STANDBY__',
+      'Sincronização Matérias em Standby',
+      payload
+    );
+  }, 300);
+}
+
+export function mergeStandbySubjectsFromCloud(
+  userId: string,
+  profileId: string,
+  cloudContent: string | null | undefined
+): string[] {
+  const localRaw = safeReadJson<StandbySyncData | string[]>(
+    `sf_standby_subjects_${profileId}`,
+    { ids: [], updatedAt: 0 }
+  );
+  const local: StandbySyncData = Array.isArray(localRaw)
+    ? { ids: localRaw, updatedAt: 0 }
+    : {
+        ids: Array.isArray(localRaw?.ids) ? localRaw.ids : [],
+        updatedAt: typeof localRaw?.updatedAt === 'number' ? localRaw.updatedAt : 0,
+      };
+
+  let cloud: StandbySyncData = { ids: [], updatedAt: 0 };
+  if (cloudContent) {
+    try {
+      const parsed = JSON.parse(cloudContent);
+      if (parsed && typeof parsed === 'object' && Array.isArray(parsed.ids)) {
+        cloud = {
+          ids: parsed.ids.filter((x: unknown) => typeof x === 'string'),
+          updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 1,
+        };
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  let chosen = local;
+  if (cloud.updatedAt > local.updatedAt) {
+    chosen = cloud;
+    writeStandbySubjectIds(profileId, chosen.ids, chosen.updatedAt);
+  } else if (local.updatedAt > cloud.updatedAt && userId) {
+    pushStandbySubjectsToCloud(userId, profileId);
+  }
+  dispatchCloudSync('standby');
+  return chosen.ids;
 }

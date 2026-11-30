@@ -40,6 +40,8 @@ import {
   CornerDownRight,
   CheckSquare,
   AlertTriangle,
+  PauseCircle,
+  PlayCircle,
 } from 'lucide-react';
 
 type Difficulty = 'facil' | 'medio' | 'dificil';
@@ -264,6 +266,9 @@ export default function ProgressoEditalPage() {
     userId,
     profile,
     subjects,
+    allSubjects,
+    standbySubjectIds,
+    toggleSubjectStandby,
     topics,
     highlights,
     studyLogs,
@@ -1805,7 +1810,16 @@ export default function ProgressoEditalPage() {
                           )}
                         </div>
 
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => toggleSubjectStandby(sub.id)}
+                            title="Deixar matéria em standby (pós-edital): remove das estatísticas, ciclo e progresso sem apagar nada"
+                            className="px-2.5 py-1.5 rounded-xl subtle-surface hover:bg-amber-500/15 text-xs font-semibold inline-flex items-center gap-1 text-muted-theme hover:text-amber-500 transition"
+                          >
+                            <PauseCircle className="w-3.5 h-3.5" />
+                            Standby
+                          </button>
                           <button
                             type="button"
                             onClick={() => {
@@ -2409,6 +2423,54 @@ export default function ProgressoEditalPage() {
           );
         })}
       </div>
+
+      {/* Matérias em Standby (Pós-Edital) */}
+      {(() => {
+        const standbySubjects = allSubjects.filter((s) => standbySubjectIds.includes(s.id));
+        if (standbySubjects.length === 0) return null;
+        return (
+          <div className="card-surface rounded-2xl p-5 border border-amber-500/30 bg-amber-500/5 space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="font-bold text-sm flex items-center gap-2 text-amber-600 dark:text-amber-400">
+                  <PauseCircle className="w-4 h-4" />
+                  Matérias em Standby / Pós-Edital ({standbySubjects.length})
+                </h2>
+                <p className="text-xs text-muted-theme mt-0.5">
+                  Fora das estatísticas, ciclo, agenda, revisões e progresso. Todos os tópicos, anotações e questões continuam salvos para quando você quiser voltar.
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {standbySubjects.map((s) => (
+                <div
+                  key={s.id}
+                  className="subtle-surface rounded-xl px-3.5 py-2.5 border border-theme flex items-center justify-between gap-2"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0 opacity-75"
+                      style={{ backgroundColor: s.color || '#0d9488' }}
+                    />
+                    <span className="text-xs font-semibold truncate text-muted-theme">
+                      {s.name}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggleSubjectStandby(s.id)}
+                    className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0 transition"
+                    title="Voltar com esta matéria para o plano ativo e estatísticas"
+                  >
+                    <PlayCircle className="w-3.5 h-3.5" />
+                    Reativar
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Modal: Ao desmarcar tópico concluído, perguntar se mantém ou remove revisões agendadas */}
       {pendingUncheckTopic && (

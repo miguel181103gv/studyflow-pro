@@ -8,9 +8,13 @@ import {
   mergeGeneratedSimuladosFromCloud,
   mergeLeiSecaFromCloud,
   mergeQuestionsFromCloud,
+  mergeStandbySubjectsFromCloud,
   mergeTopicNotesFromCloud,
   pushQuestionsToCloud,
+  pushStandbySubjectsToCloud,
   pushTopicNotesToCloud,
+  readStandbySubjectIds,
+  writeStandbySubjectIds,
 } from '@/lib/cloudSync';
 import type {
   AIReport,
@@ -48,6 +52,9 @@ interface ProfileContextValue {
   userEmail: string;
   profile: Profile | null;
   subjects: Subject[];
+  allSubjects: Subject[];
+  standbySubjectIds: string[];
+  toggleSubjectStandby: (subjectId: string) => void;
   topics: Topic[];
   highlights: TopicHighlight[];
   studyLogs: StudyLog[];
@@ -135,6 +142,7 @@ export function ProfileProvider({
   const [userEmail, setUserEmail] = useState('');
   const [profile, setProfile] = useState<Profile | null>(null);
   const [subjects, setSubjects] = useState<Subject[]>([]);
+  const [standbySubjectIds, setStandbySubjectIds] = useState<string[]>([]);
   const [topics, setTopics] = useState<Topic[]>([]);
   const [highlights, setHighlights] = useState<TopicHighlight[]>([]);
   const [studyLogs, setStudyLogs] = useState<StudyLog[]>([]);
@@ -144,6 +152,10 @@ export function ProfileProvider({
   const [simulados, setSimulados] = useState<Simulado[]>([]);
   const [reports, setReports] = useState<AIReport[]>([]);
   const [theme, setThemeState] = useState<ThemeId>('clean');
+
+  useEffect(() => {
+    setStandbySubjectIds(readStandbySubjectIds(profileId));
+  }, [profileId]);
 
   const swStorageKey = `sf_stopwatch_${profileId}`;
 
@@ -545,11 +557,18 @@ export function ProfileProvider({
     const leiSecaSyncRow = allReports.find((r) => String(r.period_type) === '__SYNC_LEI_SECA__');
     const agendaSyncRow = allReports.find((r) => String(r.period_type) === '__SYNC_AGENDA__');
     const simGenSyncRow = allReports.find((r) => String(r.period_type) === '__SYNC_SIMULADOS_GEN__');
+    const standbySyncRow = allReports.find((r) => String(r.period_type) === '__SYNC_STANDBY__');
     mergeTopicNotesFromCloud(user.id, profileId, notesSyncRow?.content_markdown);
     mergeQuestionsFromCloud(user.id, profileId, questionsSyncRow?.content_markdown);
     mergeLeiSecaFromCloud(user.id, profileId, leiSecaSyncRow?.content_markdown);
     mergeAgendaFromCloud(user.id, profileId, agendaSyncRow?.content_markdown);
     mergeGeneratedSimuladosFromCloud(user.id, profileId, simGenSyncRow?.content_markdown);
+    const mergedStandby = mergeStandbySubjectsFromCloud(
+      user.id,
+      profileId,
+      standbySyncRow?.content_markdown
+    );
+    setStandbySubjectIds(mergedStandby);
     setReports(allReports.filter((r) => !String(r.period_type || '').startsWith('__SYNC_')));
     setFlashcards((fcRes?.data as Flashcard[]) || []);
 
@@ -1609,6 +1628,38 @@ export function ProfileProvider({
     };
   }, [loading, profile?.id, userId]);
 
+  const toggleSubjectStandby = useCallback(
+    (subjectId: string) => {
+      setStandbySubjectIds((prev) => {
+        const exists = prev.includes(subjectId);
+        const next = exists ? prev.filter((id) => id !== subjectId) : [...prev, subjectId];
+        writeStandbySubjectIds(profileId, next, Date.now());
+        if (userId) pushStandbySubjectsToCloud(userId, profileId);
+        const subName = subjects.find((s) => s.id === subjectId)?.name || 'Matéria';
+        if (exists) {
+          notify(`"${subName}" reativada e de volta às estatísticas!`, 'success');
+        } else {
+          if (stopwatch.subjectId === subjectId && stopwatch.running) {
+            pauseStopwatch();
+          }
+          notify(`"${subName}" colocada em standby (pós-edital).`, 'info');
+        }
+        return next;
+      });
+    },
+    [profileId, userId, subjects, stopwatch.subjectId, stopwatch.running, pauseStopwatch, notify]
+  );
+
+  const standbySet = new Set(standbySubjectIds);
+  const activeSubjects = subjects.filter((s) => !standbySet.has(s.id));
+  const activeTopics = topics.filter((t) => !standbySet.has(t.subject_id));
+  const activeTopicIdSet = new Set(activeTopics.map((t) => t.id));
+  const activeHighlights = highlights.filter((h) => activeTopicIdSet.has(h.topic_id));
+  const activeStudyLogs = studyLogs.filter((l) => !standbySet.has(l.subject_id));
+  const activeReviews = reviews.filter((r) => !standbySet.has(r.subject_id));
+  const activeErrors = errors.filter((e) => !standbySet.has(e.subject_id));
+  const activeFlashcards = flashcards.filter((f) => !standbySet.has(f.subject_id));
+
   return (
     <ProfileContext.Provider
       value={{
@@ -1617,13 +1668,16 @@ export function ProfileProvider({
         userId,
         userEmail,
         profile,
-        subjects,
-        topics,
-        highlights,
-        studyLogs,
-        reviews,
-        errors,
-        flashcards,
+        subjects: activeSubjects,
+        allSubjects: subjects,
+        standbySubjectIds,
+        toggleSubjectStandby,
+        topics: activeTopics,
+        highlights: activeHighlights,
+        studyLogs: activeStudyLogs,
+        reviews: activeReviews,
+        errors: activeErrors,
+        flashcards: activeFlashcards,
         simulados,
         reports,
         theme,

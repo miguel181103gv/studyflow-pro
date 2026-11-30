@@ -408,7 +408,28 @@ function parseJsonQuestionsPayload(raw: unknown): ParsedLocalQuestion[] {
 }
 
 export default function QuestoesPage() {
-  const { profile, subjects, topics, errors, addErrorEntry, updateErrorEntry, deleteErrorEntry, addStudyLog, adjustQuestionStatOnDelete } = useProfile();
+  const { profile, subjects, topics, reviews, errors, addErrorEntry, updateErrorEntry, deleteErrorEntry, addStudyLog, adjustQuestionStatOnDelete } = useProfile();
+  const today = todayISO();
+  const overdueBySubject = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const r of reviews) {
+      if (!r.completed && r.due_date < today) {
+        map[r.subject_id] = (map[r.subject_id] || 0) + 1;
+      }
+    }
+    return map;
+  }, [reviews, today]);
+
+  const overdueByTopic = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const r of reviews) {
+      if (!r.completed && r.due_date < today && r.topic_id) {
+        map[r.topic_id] = (map[r.topic_id] || 0) + 1;
+      }
+    }
+    return map;
+  }, [reviews, today]);
+
   const aiName = useAiProviderName();
   const { notify, aiJobs, runAiJob, updateAiJobProgress } = useGlobal();
 
@@ -1370,10 +1391,15 @@ ${q.statement}`;
                 const subQs = allQuestions.filter((q) => q.subject_id === sub.id);
                 const subTopics = topics.filter((t) => t.subject_id === sub.id);
                 const isOpen = !!expandedSubjects[sub.id];
+                const subOverdue = overdueBySubject[sub.id] || 0;
 
                 return (
                   <div key={sub.id}>
-                    <div className="px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-[var(--bg-subtle)]/60">
+                    <div
+                      className={`px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-[var(--bg-subtle)]/60 ${
+                        subOverdue > 0 ? 'border-l-2 border-l-rose-500/80' : ''
+                      }`}
+                    >
                       <div className="flex items-center gap-2 min-w-0 flex-1">
                         <button
                           type="button"
@@ -1398,7 +1424,18 @@ ${q.statement}`;
                             style={{ backgroundColor: sub.color }}
                           />
                           <div className="min-w-0">
-                            <p className="font-semibold text-sm truncate">{sub.name}</p>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <p className="font-semibold text-sm truncate">{sub.name}</p>
+                              {subOverdue > 0 && (
+                                <span
+                                  title={`${subOverdue} revisão(ões) atrasada(s) nesta matéria — prioridade!`}
+                                  className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-500 border border-rose-500/30 shrink-0"
+                                >
+                                  <AlertTriangle className="w-3 h-3" />
+                                  {subOverdue === 1 ? '1 rev. atrasada' : `${subOverdue} rev. atrasadas`}
+                                </span>
+                              )}
+                            </div>
                             <p className="text-xs text-muted-theme">
                               {plural(subQs.length, 'questão', 'questões')} ·{' '}
                               {plural(subTopics.length, 'tópico', 'tópicos')}
@@ -1445,10 +1482,17 @@ ${q.statement}`;
                             const tpQs = allQuestions.filter((q) => q.topic_id === tp.id);
                             const hasChildren = children.length > 0;
                             const isGroupOpen = !!expandedTopicGroups[tp.id];
+                            const tpOverdue =
+                              (overdueByTopic[tp.id] || 0) +
+                              children.reduce((acc, c) => acc + (overdueByTopic[c.id] || 0), 0);
 
                             return (
                               <div key={tp.id} className="space-y-0.5">
-                                <div className="w-full px-2.5 py-2 rounded-xl hover:bg-[var(--bg-card)] flex items-center justify-between gap-2">
+                                <div
+                                  className={`w-full px-2.5 py-2 rounded-xl hover:bg-[var(--bg-card)] flex items-center justify-between gap-2 ${
+                                    tpOverdue > 0 ? 'bg-rose-500/5 border border-rose-500/20' : ''
+                                  }`}
+                                >
                                   <div className="flex items-center gap-1.5 min-w-0 flex-1">
                                     {hasChildren ? (
                                       <button
@@ -1489,11 +1533,20 @@ ${q.statement}`;
                                       }}
                                       className="text-left min-w-0 flex-1 flex items-center justify-between gap-2"
                                     >
-                                      <span className="text-xs font-semibold truncate">
-                                        {tp.title}
+                                      <span className="text-xs font-semibold truncate flex items-center gap-1.5 min-w-0">
+                                        <span className="truncate">{tp.title}</span>
                                         {hasChildren && (
-                                          <span className="ml-1.5 text-[10px] font-bold text-muted-theme">
+                                          <span className="text-[10px] font-bold text-muted-theme shrink-0">
                                             ({children.length} sub)
+                                          </span>
+                                        )}
+                                        {tpOverdue > 0 && (
+                                          <span
+                                            title="Tópico com revisão atrasada — prioridade!"
+                                            className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-500/15 text-rose-500 border border-rose-500/30 shrink-0"
+                                          >
+                                            <AlertTriangle className="w-2.5 h-2.5" />
+                                            Rev. atrasada
                                           </span>
                                         )}
                                       </span>
@@ -1543,10 +1596,13 @@ ${q.statement}`;
                                   <div className="pl-7 space-y-0.5 border-l border-theme/60 ml-3">
                                     {children.map((ch) => {
                                       const chQs = allQuestions.filter((q) => q.topic_id === ch.id);
+                                      const chOverdue = overdueByTopic[ch.id] || 0;
                                       return (
                                         <div
                                           key={ch.id}
-                                          className="w-full px-2.5 py-1.5 rounded-xl hover:bg-[var(--bg-card)] flex items-center justify-between gap-2"
+                                          className={`w-full px-2.5 py-1.5 rounded-xl hover:bg-[var(--bg-card)] flex items-center justify-between gap-2 ${
+                                            chOverdue > 0 ? 'bg-rose-500/5 border border-rose-500/20' : ''
+                                          }`}
                                         >
                                           <button
                                             type="button"
@@ -1559,8 +1615,17 @@ ${q.statement}`;
                                             }
                                             className="text-left min-w-0 flex-1 flex items-center justify-between gap-2"
                                           >
-                                            <span className="text-xs text-muted-theme truncate">
-                                              {ch.title}
+                                            <span className="text-xs text-muted-theme truncate flex items-center gap-1.5 min-w-0">
+                                              <span className="truncate">{ch.title}</span>
+                                              {chOverdue > 0 && (
+                                                <span
+                                                  title="Subtópico com revisão atrasada — prioridade!"
+                                                  className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-500/15 text-rose-500 border border-rose-500/30 shrink-0"
+                                                >
+                                                  <AlertTriangle className="w-2.5 h-2.5" />
+                                                  Rev. atrasada
+                                                </span>
+                                              )}
                                             </span>
                                             <span className="text-[11px] text-muted-theme shrink-0">
                                               {plural(chQs.length, 'questão', 'questões')}

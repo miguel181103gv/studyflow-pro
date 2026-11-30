@@ -1272,6 +1272,19 @@ export default function CadernoErrosPage() {
                 className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs"
               />
 
+              <div>
+                <label className="block text-[11px] font-semibold text-muted-theme mb-1">
+                  Comentário / Explicação da questão (opcional)
+                </label>
+                <textarea
+                  rows={3}
+                  value={explanation}
+                  onChange={(e) => setExplanation(e.target.value)}
+                  placeholder="Escreva ou cole aqui o comentário explicando o gabarito, pegadinhas ou fundamento legal..."
+                  className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs resize-y"
+                />
+              </div>
+
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"

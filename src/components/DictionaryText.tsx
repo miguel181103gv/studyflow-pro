@@ -3,8 +3,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useProfile } from './ProfileProvider';
-import { pushLeiSecaToCloud } from '@/lib/cloudSync';
-import { BookOpen, Edit3, ExternalLink, Globe, Loader2, Scale, Search, X } from 'lucide-react';
+import { CLOUD_SYNC_EVENT, pushLeiSecaToCloud } from '@/lib/cloudSync';
+import { BookOpen, Edit3, ExternalLink, Globe, Loader2, Scale, Search, Star, X } from 'lucide-react';
 import { parseLeiSecaBlocks } from '@/lib/leiSecaParser';
 import { LegalBlocksView } from './LegalBlocksView';
 
@@ -61,6 +61,8 @@ interface LeiSecaStored {
   rawText?: string;
   note?: string;
   studied?: boolean;
+  favorite?: boolean;
+  favoriteBlocks?: Record<string, boolean>;
   readCount?: number;
   highlights?: Record<string, string>;
   createdAt?: string;
@@ -137,7 +139,7 @@ function toAccentInsensitivePattern(word: string): string {
 }
 
 const LAW_ARTICLE_PATTERN =
-  '(?:\\b(?:(?:(?:(?:[ao]s?)\\s+)?(?:al[íi]neas?\\s+["“”\\x27]?[a-z]["“”\\x27]?|incisos?\\s+(?!(?:d[aeo]|no|na)\\b)[IVXLCDM]+\\b|§§?\\s*\\d+[º°oª]?|par[áa]grafos?\\s+[úu]nicos?)(?:\\s*(?:,|e|d[aeo]s?|n[ao]s?)\\s+)+)*art(?:igo)?s?\\.?\\s*\\d+(?:\\.\\d{3})*(?:[º°oª])?(?:-[A-Za-z]+)?(?:\\s*,\\s*(?:caput|§\\s*\\d+[º°oª]?|par[áa]grafo\\s+[úu]nico|inc(?:iso)?\\.?\\s*(?!(?:d[aeo]|no|na)\\b)[IVXLCDM]+\\b|(?!(?:d[aeo]|no|na)\\b)[IVXLCDM]+\\b|al[íi]nea\\s+["“”\\x27]?[a-z]["“”\\x27]?|[a-z]\\)))*(?:,?\\s*(?:d[aeo]|no|na)\\s+(?:(?:ADCT|Ato\\s+das\\s+Disposi[çc][õo]es\\s+Constitucionais\\s+Transit[óo]rias|CRFB(?:\\/\\d{2,4})?|CF(?:\\/\\d{2,4})?|Constitui[çc][ãa]o(?:\\s+Federal)?(?:\\s+de\\s+\\d{4})?|CLT|Consolida[çc][ãa]o\\s+das\\s+Leis\\s+do\\s+Trabalho|CPC(?:\\/\\d{2,4})?|C[óo]digo\\s+de\\s+Processo\\s+Civil|CPP(?:\\/\\d{2,4})?|C[óo]digo\\s+de\\s+Processo\\s+Penal|C[óo]digo\\s+Penal|CP|C[óo]digo\\s+Civil|CC(?:\\/\\d{2,4})?|CDC|CTN|ECA|LGPD|LINDB|EC\\s*(?:n\\.?[º°]?\\s*)?\\d+(?:\\/\\d{2,4})?|Emenda\\s+Constitucional\\s*(?:n\\.?[º°]?\\s*)?\\d+(?:\\/\\d{2,4})?|MP\\s*(?:n\\.?[º°]?\\s*)?\\d[\\d.]*(?:\\/\\d{2,4})?|Medida\\s+Provis[óo]ria\\s*(?:n\\.?[º°]?\\s*)?\\d[\\d.]*(?:\\/\\d{2,4})?|Decreto-Lei\\s*(?:n\\.?[º°]?\\s*)?\\d[\\d.]*(?:\\/\\d{2,4})?|Decreto\\s*(?:n\\.?[º°]?\\s*)?\\d[\\d.]*(?:\\/\\d{2,4})?|DL\\s*(?:n\\.?[º°]?\\s*)?\\d[\\d.]*(?:\\/\\d{2,4})?|Resolu[çc][ãa]o\\s*(?:n\\.?[º°]?\\s*)?\\d[\\d.]*(?:\\/\\d{2,4})?|Portaria\\s*(?:n\\.?[º°]?\\s*)?\\d[\\d.]*(?:\\/\\d{2,4})?|Lei\\s+(?:Complementar\\s+|Ordin[áa]ria\\s+|n\\.?[º°]?\\s*)?\\d[\\d.]*(?:\\/\\d{2,4})?|LC\\s*(?:n\\.?[º°]?\\s*)?\\d[\\d.]*(?:\\/\\d{2,4})?)\\b))?)|\\b(?:S[úu]mula(?:\\s+Vinculante)?|OJ|Orienta[çc][ãa]o\\s+Jurisprudencial)\\s*(?:n\\.?[º°]?\\s*)?\\d+(?:\\s*,\\s*(?:item\\s+)?(?!(?:d[aeo]|no|na)\\b)[IVXLCDM]+\\b)*(?:\\s*,?\\s*(?:d[aeo]|na|no)\\s+(?:SDI-?[12]|SBDI-?[12]|TST|STF|STJ|TSE|TNU))*(?:\\s*,?\\s*(?:d[aeo])\\s+(?:TST|STF|STJ|TSE|TNU))?\\b|\\b(?:Emenda\\s+Constitucional(?:\\s+de\\s+Revis[ãa]o)?|EC)\\s*(?:n\\.?[º°]?\\s*)?\\d+(?:\\s*,?\\s*de\\s+\\d{4}|\\/\\d{2,4})?\\b)';
+  '(?:\\b(?:(?:(?:(?:[ao]s?)\\s+)?(?:al[íi]neas?\\s+["“”\\x27]?[a-z]["“”\\x27]?|incisos?\\s+(?!(?:d[aeo]|no|na)\\b)[IVXLCDM]+\\b|§§?\\s*\\d+[º°oª]?|par[áa]grafos?\\s+[úu]nicos?)(?:\\s*(?:,|e|d[aeo]s?|n[ao]s?)\\s+)+)*art(?:igo)?s?\\.?\\s*\\d+(?:\\.\\d{3})*(?:[º°oª])?(?:-[A-Za-z]+)?(?:\\s*,\\s*(?:caput|§\\s*\\d+[º°oª]?|par[áa]grafo\\s+[úu]nico|inc(?:iso)?\\.?\\s*(?!(?:d[aeo]|no|na)\\b)[IVXLCDM]+\\b|(?!(?:d[aeo]|no|na)\\b)[IVXLCDM]+\\b|al[íi]nea\\s+["“”\\x27]?[a-z]["“”\\x27]?|[a-z]\\)))*(?:,?\\s*(?:d[aeo]|no|na)\\s+(?:(?:ADCT|Ato\\s+das\\s+Disposi[çc][õo]es\\s+Constitucionais\\s+Transit[óo]rias|CRFB(?:\\/\\d{2,4})?|CF(?:\\/\\d{2,4})?|Constitui[çc][ãa]o(?:\\s+Federal)?(?:\\s+de\\s+\\d{4})?|CLT|Consolida[çc][ãa]o\\s+das\\s+Leis\\s+do\\s+Trabalho|CPC(?:\\/\\d{2,4})?|C[óo]digo\\s+de\\s+Processo\\s+Civil|CPP(?:\\/\\d{2,4})?|C[óo]digo\\s+de\\s+Processo\\s+Penal|C[óo]digo\\s+Penal|CP|C[óo]digo\\s+Civil|CC(?:\\/\\d{2,4})?|CDC|CTN|ECA|LGPD|LINDB|EC\\s*(?:n\\.?[º°]?\\s*)?\\d+(?:\\/\\d{2,4})?|Emenda\\s+Constitucional\\s*(?:n\\.?[º°]?\\s*)?\\d+(?:\\/\\d{2,4})?|MP\\s*(?:n\\.?[º°]?\\s*)?\\d[\\d.]*(?:\\/\\d{2,4})?|Medida\\s+Provis[óo]ria\\s*(?:n\\.?[º°]?\\s*)?\\d[\\d.]*(?:\\/\\d{2,4})?|Decreto-Lei\\s*(?:n\\.?[º°]?\\s*)?\\d[\\d.]*(?:\\/\\d{2,4})?|Decreto\\s*(?:n\\.?[º°]?\\s*)?\\d[\\d.]*(?:\\/\\d{2,4})?|DL\\s*(?:n\\.?[º°]?\\s*)?\\d[\\d.]*(?:\\/\\d{2,4})?|Resolu[çc][ãa]o\\s*(?:n\\.?[º°]?\\s*)?\\d[\\d.]*(?:\\/\\d{2,4})?|Portaria\\s*(?:n\\.?[º°]?\\s*)?\\d[\\d.]*(?:\\/\\d{2,4})?|Lei\\s+(?:Complementar\\s+|Ordin[áa]ria\\s+|n\\.?[º°]?\\s*)?\\d[\\d.]*(?:\\/\\d{2,4})?|LC\\s*(?:n\\.?[º°]?\\s*)?\\d[\\d.]*(?:\\/\\d{2,4})?)\\b))?)|\\b(?:S[úu]mula(?:\\s+Vinculante)?|OJ|Orienta[çc][ãa]o\\s+Jurisprudencial)\\s*(?:n\\.?[º°]?\\s*)?\\d+(?:\\s*,\\s*(?:item\\s+)?(?!(?:d[aeo]|no|na)\\b)[IVXLCDM]+\\b)*(?:\\s*,?\\s*(?:d[aeo]|na|no)\\s+(?:SDI-?[12]|SBDI-?[12]|TST|STF|STJ|TSE|TNU))*(?:\\s*,?\\s*(?:d[aeo])\\s+(?:TST|STF|STJ|TSE|TNU))?\\b|\\b(?:Emenda\\s+Constitucional(?:\\s+de\\s+Revis[ãa]o)?|EC)\\s*(?:n\\.?[º°]?\\s*)?\\d+(?:\\s*,?\\s*de\\s+\\d{4}|\\/\\d{2,4})?\\b|\\b(?:Lei\\s+(?:Complementar|Ordin[áa]ria)|Lei|LC|Decreto-Lei|Decreto|DL|Medida\\s+Provis[óo]ria|MP|Resolu[çc][ãa]o|Portaria)\\s+(?:n\\.?[º°]?\\s*\\d[\\d.]*(?:\\s*,?\\s*de\\s+\\d{4}|\\/\\d{2,4})?|\\d[\\d.]*(?:\\s*,?\\s*de\\s+\\d{4}|\\/\\d{2,4}))\\b)';
 
 function parseLawCitation(raw: string): { article: string; lawHint: string } {
   const sumMatch = raw.match(/\b(S[úu]mula(?:\s+Vinculante)?|OJ|Orienta[çc][ãa]o\s+Jurisprudencial)\s*(?:n[º°]?\s*)?(\d+)/i);
@@ -174,6 +176,17 @@ function parseLawCitation(raw: string): { article: string; lawHint: string } {
     return {
       article: isRev ? `Emenda Constitucional de Revisão nº ${ecNum}` : `Emenda Constitucional nº ${ecNum}`,
       lawHint: isRev ? 'Emendas Constitucionais de Revisão' : 'Emendas Constitucionais',
+    };
+  }
+
+  const standaloneLawMatch = !/\bart(?:igo)?s?\b/i.test(raw)
+    ? raw.match(/\b(Lei\s+(?:Complementar|Ordin[áa]ria)|Lei|LC|Decreto-Lei|Decreto|DL|Medida\s+Provis[óo]ria|MP|Resolu[çc][ãa]o|Portaria)\s+(?:n\.?[º°]?\s*)?(\d[\d.]*(?:\s*,?\s*de\s+\d{4}|\/\d{2,4})?)/i)
+    : null;
+  if (standaloneLawMatch) {
+    const cleanLaw = raw.replace(/\s+/g, ' ').trim();
+    return {
+      article: cleanLaw,
+      lawHint: cleanLaw,
     };
   }
 
@@ -358,6 +371,7 @@ type FloatingModalState =
       text?: string;
       savedId?: string;
       downloadedFromWeb?: boolean;
+      isFavorited?: boolean;
       rawMatched?: string;
       afterText?: string;
       contextText?: string;
@@ -645,14 +659,32 @@ export function DictionaryText({
             existingSnippet = snippet;
             break;
           }
-        } else if ((a.title || '').toLowerCase().includes(effectiveArticle.toLowerCase())) {
-          existing = a;
-          existingSnippet = a.rawText.trim();
-          break;
+        } else {
+          const lawNumDigits = effectiveArticle.match(/\d[\d.]*/)?.[0]?.replace(/\./g, '') || '';
+          const hayLaw = `${a.lawName || ''} ${a.title || ''}`.replace(/\./g, '').toLowerCase();
+          if (
+            (a.title || '').toLowerCase().includes(effectiveArticle.toLowerCase()) ||
+            (lawNumDigits.length >= 3 && hayLaw.includes(lawNumDigits))
+          ) {
+            existing = a;
+            existingSnippet = a.rawText.trim();
+            break;
+          }
         }
       }
 
       if (existing && existingSnippet) {
+        const blocksForFav = parseLeiSecaBlocks(existing.rawText || '', existing.lawName || effectiveLawHint || 'LEI');
+        const matchedArtBlock = artNum
+          ? blocksForFav.find((b) => {
+              if (b.kind !== 'artigo') return false;
+              const bn = b.marker.match(/\d+(?:\.\d{3})*(?:-[A-Za-z]+)?/)?.[0]?.replace(/\./g, '').toLowerCase() || '';
+              return bn === artNum.replace(/\./g, '').toLowerCase();
+            })
+          : undefined;
+        const alreadyFav = matchedArtBlock
+          ? Boolean(existing.favoriteBlocks?.[matchedArtBlock.id] || existing.favorite)
+          : Boolean(existing.favorite);
         setModal({
           kind: 'law',
           article: effectiveArticle,
@@ -663,6 +695,7 @@ export function DictionaryText({
           text: existingSnippet,
           savedId: existing.id,
           downloadedFromWeb: false,
+          isFavorited: alreadyFav,
           rawMatched,
           afterText,
           contextText,
@@ -918,6 +951,67 @@ export function DictionaryText({
                 </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
+                {modal.kind === 'law' && !modal.loading && !modal.error && modal.savedId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const lsKey = `sf_lei_seca_${profile?.id || 'default'}`;
+                      try {
+                        const raw = localStorage.getItem(lsKey);
+                        const list: LeiSecaStored[] = raw ? JSON.parse(raw) : [];
+                        if (!Array.isArray(list)) return;
+                        const targetNum = (modal.article || '')
+                          .match(/art(?:igo)?\.?\s*(\d+(?:\.\d{3})*(?:-[A-Za-z]+)?)/i)?.[1]
+                          ?.replace(/\./g, '')
+                          .toLowerCase();
+                        let nextFavState = !modal.isFavorited;
+                        const updated = list.map((item) => {
+                          if (item.id !== modal.savedId) return item;
+                          const blocks = parseLeiSecaBlocks(item.rawText || '', item.lawName || 'LEI');
+                          const artBlock = targetNum
+                            ? blocks.find((b) => {
+                                if (b.kind !== 'artigo') return false;
+                                const bn = b.marker.match(/\d+(?:\.\d{3})*(?:-[A-Za-z]+)?/)?.[0]?.replace(/\./g, '').toLowerCase() || '';
+                                return bn === targetNum;
+                              })
+                            : undefined;
+                          if (artBlock) {
+                            const nextFavBlocks = { ...(item.favoriteBlocks || {}) };
+                            if (nextFavBlocks[artBlock.id]) {
+                              delete nextFavBlocks[artBlock.id];
+                              nextFavState = false;
+                            } else {
+                              nextFavBlocks[artBlock.id] = true;
+                              nextFavState = true;
+                            }
+                            return { ...item, favoriteBlocks: nextFavBlocks, updatedAt: new Date().toISOString() };
+                          }
+                          nextFavState = !item.favorite;
+                          return { ...item, favorite: nextFavState, updatedAt: new Date().toISOString() };
+                        });
+                        localStorage.setItem(lsKey, JSON.stringify(updated));
+                        if (profile?.user_id && profile?.id) {
+                          pushLeiSecaToCloud(profile.user_id, profile.id);
+                        }
+                        window.dispatchEvent(new CustomEvent(CLOUD_SYNC_EVENT, { detail: { scope: 'lei-seca' } }));
+                        setModal((prev) =>
+                          prev && prev.kind === 'law' ? { ...prev, isFavorited: nextFavState } : prev
+                        );
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                    title={modal.isFavorited ? 'Remover artigo dos favoritos' : 'Favoritar artigo na Lei Seca'}
+                    className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 border transition ${
+                      modal.isFavorited
+                        ? 'border-amber-400/60 bg-amber-500/15 text-amber-500'
+                        : 'border-theme subtle-surface text-muted-theme hover:border-amber-400/50 hover:text-amber-500'
+                    }`}
+                  >
+                    <Star className={`w-3.5 h-3.5 ${modal.isFavorited ? 'fill-amber-400 text-amber-400' : ''}`} />
+                    <span className="hidden sm:inline">{modal.isFavorited ? 'Favoritado' : 'Favoritar'}</span>
+                  </button>
+                )}
                 {modal.kind === 'law' && (
                   <button
                     type="button"

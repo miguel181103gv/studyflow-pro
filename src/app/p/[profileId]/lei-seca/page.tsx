@@ -50,6 +50,7 @@ interface LeiSecaArticle {
   note: string;
   studied: boolean;
   favorite?: boolean;
+  favoriteBlocks?: Record<string, boolean>;
   readCount?: number;
   lastReadAt?: string;
   highlights: Record<string, HighlightTone>; // keyed by block index/id
@@ -192,6 +193,9 @@ function LegalBlocksView({
   blocks,
   highlights,
   onToggleHighlight,
+  favoriteBlocks,
+  onToggleFavoriteBlock,
+  onlyFavorites = false,
   interactive = true,
   articleId,
   targetArtNum,
@@ -199,21 +203,43 @@ function LegalBlocksView({
   blocks: LegalBlock[];
   highlights?: Record<string, HighlightTone>;
   onToggleHighlight?: (blockId: string) => void;
+  favoriteBlocks?: Record<string, boolean>;
+  onToggleFavoriteBlock?: (blockId: string) => void;
+  onlyFavorites?: boolean;
   interactive?: boolean;
   articleId?: string;
   targetArtNum?: string;
 }) {
   if (blocks.length === 0) return null;
 
+  const visibleBlocks = (() => {
+    if (!onlyFavorites) return blocks;
+    const favMap = favoriteBlocks || {};
+    const hasAnyFavBlock = Object.values(favMap).some(Boolean);
+    if (!hasAnyFavBlock) return blocks;
+    const out: LegalBlock[] = [];
+    let keepCurrentArticle = false;
+    for (const b of blocks) {
+      if (b.kind === 'artigo') {
+        keepCurrentArticle = Boolean(favMap[b.id]);
+        if (keepCurrentArticle) out.push(b);
+      } else if (keepCurrentArticle || favMap[b.id]) {
+        out.push(b);
+      }
+    }
+    return out.length > 0 ? out : blocks;
+  })();
+
   return (
     <div className="space-y-2">
-      {blocks.map((b) => {
+      {visibleBlocks.map((b) => {
         const tone: HighlightTone = highlights?.[b.id] || 'none';
         const style = HIGHLIGHT_STYLES[tone];
 
         if (b.kind === 'artigo') {
           const blockArtNum = b.marker.match(/\d+(?:-[A-Za-z]+)?/)?.[0]?.toLowerCase() || '';
           const isTargetBlock = Boolean(targetArtNum && blockArtNum && blockArtNum === targetArtNum);
+          const isFavBlock = Boolean(favoriteBlocks?.[b.id]);
           return (
             <div
               key={b.id}
@@ -221,7 +247,11 @@ function LegalBlocksView({
               className={`group scroll-mt-24 rounded-2xl p-3.5 border ${
                 isTargetBlock
                   ? 'border-indigo-500 ring-2 ring-indigo-500/60 bg-indigo-500/12'
-                  : `border-teal-500/25 ${tone !== 'none' ? `${style.bg} ${style.border}` : 'bg-teal-500/5'}`
+                  : tone !== 'none'
+                    ? `${style.bg} ${style.border}`
+                    : isFavBlock
+                      ? 'border-amber-400/50 bg-amber-500/8'
+                      : 'border-teal-500/25 bg-teal-500/5'
               } transition`}
             >
               <div className="flex items-start justify-between gap-2">
@@ -231,19 +261,37 @@ function LegalBlocksView({
                   </span>
                   <span className="font-medium"><DictionaryText text={b.body} /></span>
                 </p>
-                {interactive && onToggleHighlight && (
-                  <button
-                    type="button"
-                    onClick={() => onToggleHighlight(b.id)}
-                    title={`Destacar (${style.label})`}
-                    className={`p-1.5 rounded-lg shrink-0 transition ${
-                      tone !== 'none'
-                        ? 'opacity-100 text-amber-600 dark:text-amber-300'
-                        : 'opacity-40 group-hover:opacity-100 text-muted-theme'
-                    }`}
-                  >
-                    <Highlighter className="w-3.5 h-3.5" />
-                  </button>
+                {interactive && (onToggleFavoriteBlock || onToggleHighlight) && (
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    {onToggleFavoriteBlock && (
+                      <button
+                        type="button"
+                        onClick={() => onToggleFavoriteBlock(b.id)}
+                        title={isFavBlock ? 'Remover artigo dos favoritos' : 'Favoritar este artigo'}
+                        className={`p-1.5 rounded-lg transition ${
+                          isFavBlock
+                            ? 'opacity-100 text-amber-400'
+                            : 'opacity-40 group-hover:opacity-100 text-muted-theme hover:text-amber-400'
+                        }`}
+                      >
+                        <Star className={`w-3.5 h-3.5 ${isFavBlock ? 'fill-amber-400' : ''}`} />
+                      </button>
+                    )}
+                    {onToggleHighlight && (
+                      <button
+                        type="button"
+                        onClick={() => onToggleHighlight(b.id)}
+                        title={`Destacar (${style.label})`}
+                        className={`p-1.5 rounded-lg transition ${
+                          tone !== 'none'
+                            ? 'opacity-100 text-amber-600 dark:text-amber-300'
+                            : 'opacity-40 group-hover:opacity-100 text-muted-theme'
+                        }`}
+                      >
+                        <Highlighter className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
               {b.annotations.length > 0 && (
@@ -1062,7 +1110,10 @@ export default function LeiSecaPage() {
           if (bucket !== selectedLaw) return false;
         }
       }
-      if (statusFilter === 'favorites' && !a.favorite) return false;
+      if (statusFilter === 'favorites') {
+        const hasFavBlock = Object.values(a.favoriteBlocks || {}).some(Boolean);
+        if (!a.favorite && !hasFavBlock) return false;
+      }
       if (statusFilter === 'unread' && a.studied) return false;
       if (statusFilter === 'highlighted') {
         const hasHl = Object.values(a.highlights || {}).some((v) => v && v !== 'none');
@@ -1501,6 +1552,21 @@ export default function LeiSecaPage() {
     );
   }
 
+  function handleToggleFavoriteBlock(articleId: string, blockId: string) {
+    persist(
+      articles.map((a) => {
+        if (a.id !== articleId) return a;
+        const nextFav = { ...(a.favoriteBlocks || {}) };
+        if (nextFav[blockId]) {
+          delete nextFav[blockId];
+        } else {
+          nextFav[blockId] = true;
+        }
+        return { ...a, favoriteBlocks: nextFav, updatedAt: new Date().toISOString() };
+      })
+    );
+  }
+
   function toggleCollapse(id: string) {
     setCollapsedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   }
@@ -1799,7 +1865,7 @@ export default function LeiSecaPage() {
             {(
               [
                 { id: 'all', label: 'Todos' },
-                { id: 'favorites', label: `★ Favoritos (${articles.filter((a) => a.favorite).length})` },
+                { id: 'favorites', label: `★ Favoritos (${articles.reduce((acc, a) => { const n = Object.values(a.favoriteBlocks || {}).filter(Boolean).length; return acc + (n > 0 ? n : a.favorite ? 1 : 0); }, 0)})` },
                 { id: 'unread', label: 'Não lidos' },
                 { id: 'highlighted', label: 'Com grifo' },
               ] as const
@@ -2060,6 +2126,9 @@ export default function LeiSecaPage() {
                       blocks={blocks}
                       highlights={art.highlights}
                       onToggleHighlight={(blockId) => handleToggleHighlight(art.id, blockId)}
+                      favoriteBlocks={art.favoriteBlocks}
+                      onToggleFavoriteBlock={(blockId) => handleToggleFavoriteBlock(art.id, blockId)}
+                      onlyFavorites={statusFilter === 'favorites'}
                       interactive
                       articleId={art.id}
                       targetArtNum={highlightedArticleId === art.id ? highlightedArtNum : undefined}
