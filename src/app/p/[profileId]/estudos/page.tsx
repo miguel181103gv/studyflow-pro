@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useAiProviderName } from '@/lib/useAiProvider';
 import { useProfile } from '@/components/ProfileProvider';
@@ -45,6 +46,7 @@ import {
   PauseCircle,
   PlayCircle,
   ImagePlus,
+  ListChecks,
 } from 'lucide-react';
 
 type Difficulty = 'facil' | 'medio' | 'dificil';
@@ -2307,21 +2309,14 @@ export default function ProgressoEditalPage() {
                             />
                           </label>
 
-                          <button
-                            type="button"
-                            onClick={() => toggleTopicPriority(topic)}
-                            title="Marcar prioridade"
-                            className={`p-2 rounded-xl transition ${
-                              topic.is_priority
-                                ? 'bg-amber-500 text-white'
-                                : 'card-surface text-muted-theme hover:text-amber-500'
-                            }`}
+                          <Link
+                            href={`/p/${profile?.id}/questoes?subject=${encodeURIComponent(sub.id)}&topic=${encodeURIComponent(topic.id)}`}
+                            title="Ir para as questões deste tópico"
+                            aria-label="Ir para as questões deste tópico"
+                            className="p-2 rounded-xl card-surface text-muted-theme hover:bg-teal-600 hover:text-white transition"
                           >
-                            <Star
-                              className="w-4 h-4"
-                              fill={topic.is_priority ? 'currentColor' : 'none'}
-                            />
-                          </button>
+                            <ListChecks className="w-4 h-4" />
+                          </Link>
 
                           <button
                             type="button"
