@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useProfile } from '@/components/ProfileProvider';
+import { createClient } from '@/lib/supabase/client';
 import type { ThemeId } from '@/lib/types';
 import { STUDY_MODES, STUDY_MODE_LIST, encodeStudyModeSlug, getStudyModeId, type StudyMode } from '@/lib/studyModes';
 import {
@@ -24,6 +25,7 @@ import {
   Download,
   HardDrive,
   History,
+  KeyRound,
   Loader2,
   Plus,
   RefreshCw,
@@ -118,6 +120,44 @@ export default function ConfigPage() {
   const [restoringPointId, setRestoringPointId] = useState<string | null>(null);
   const [confirmRestoreTarget, setConfirmRestoreTarget] = useState<RestorePointMeta | null>(null);
   const [pointStatusMsg, setPointStatusMsg] = useState<string | null>(null);
+
+  // Definir senha de acesso para entrar sem Google (ex: iPad antigo)
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [passwordMsg, setPasswordMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  async function handleSavePassword(e: React.FormEvent) {
+    e.preventDefault();
+    setPasswordMsg(null);
+    if (newPassword.length < 6) {
+      setPasswordMsg({ ok: false, text: 'A senha deve ter pelo menos 6 caracteres.' });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordMsg({ ok: false, text: 'As duas senhas não conferem.' });
+      return;
+    }
+    setSavingPassword(true);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) throw error;
+      setNewPassword('');
+      setConfirmPassword('');
+      setPasswordMsg({
+        ok: true,
+        text: `Senha salva! Agora você pode entrar com "${userEmail}" e essa senha em qualquer dispositivo (como no iPad Air) sem precisar do botão do Google.`,
+      });
+    } catch (err) {
+      setPasswordMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Erro ao definir senha.',
+      });
+    } finally {
+      setSavingPassword(false);
+    }
+  }
 
   const fetchPoints = useCallback(async () => {
     if (!userId || !profile?.id) return;
@@ -344,6 +384,63 @@ export default function ConfigPage() {
           </div>
         </div>
       </div>
+
+      {/* Senha de Acesso (para entrar sem precisar do Google) */}
+      <form onSubmit={handleSavePassword} className="card-surface rounded-3xl p-6 space-y-4">
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 rounded-2xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0 mt-0.5">
+            <KeyRound className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="font-bold text-base">Senha de Acesso (Login sem Google)</h2>
+            <p className="text-xs text-muted-theme mt-0.5">
+              Defina uma senha para entrar na mesma conta (<strong>{userEmail}</strong>) usando apenas e-mail e senha em aparelhos onde o botão do Google não funciona (ex.: iPad Air antigo).
+            </p>
+          </div>
+        </div>
+
+        {passwordMsg && (
+          <div
+            className={`rounded-xl px-3.5 py-2.5 text-xs border ${
+              passwordMsg.ok
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                : 'bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-300'
+            }`}
+          >
+            {passwordMsg.text}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <input
+            type="password"
+            minLength={6}
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            placeholder="Nova senha (mín. 6 caracteres)"
+            className="rounded-xl subtle-surface border border-theme px-3.5 py-2.5 text-xs"
+          />
+          <input
+            type="password"
+            minLength={6}
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            placeholder="Confirmar nova senha"
+            className="rounded-xl subtle-surface border border-theme px-3.5 py-2.5 text-xs"
+          />
+        </div>
+
+        <div className="flex justify-end">
+          <button
+            type="submit"
+            disabled={savingPassword}
+            className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+          >
+            {savingPassword && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            Salvar Senha de Acesso
+          </button>
+        </div>
+      </form>
 
       {/* Pontos de Restauração Automáticos (A cada hora · Últimos 7 dias) */}
       <div className="card-surface rounded-3xl p-6 space-y-4">

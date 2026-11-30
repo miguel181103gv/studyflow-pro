@@ -6,11 +6,17 @@ import { createClient } from '@/lib/supabase/client';
 export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [mode, setMode] = useState<'password' | 'otp'>('password');
 
   async function handleGoogleLogin() {
     try {
       setLoading(true);
       setError(null);
+      setInfoMsg(null);
       const supabase = createClient();
       const { error: authError } = await supabase.auth.signInWithOAuth({
         provider: 'google',
@@ -25,9 +31,61 @@ export default function LoginPage() {
     }
   }
 
+  async function handleEmailLogin(e: React.FormEvent) {
+    e.preventDefault();
+    const cleanEmail = email.trim();
+    if (!cleanEmail) {
+      setError('Digite seu e-mail.');
+      return;
+    }
+
+    try {
+      setLoading(true);
+      setError(null);
+      setInfoMsg(null);
+      const supabase = createClient();
+
+      if (mode === 'password') {
+        if (!password) {
+          setError('Digite sua senha.');
+          setLoading(false);
+          return;
+        }
+        const { error: signInErr } = await supabase.auth.signInWithPassword({
+          email: cleanEmail,
+          password,
+        });
+        if (signInErr) throw signInErr;
+        window.location.href = '/';
+      } else {
+        const { error: otpErr } = await supabase.auth.signInWithOtp({
+          email: cleanEmail,
+          options: {
+            emailRedirectTo: `${window.location.origin}/auth/callback`,
+          },
+        });
+        if (otpErr) throw otpErr;
+        setInfoMsg(
+          'Enviamos um link de acesso para o seu e-mail! Abra o link no navegador do dispositivo para entrar na mesma conta.'
+        );
+        setLoading(false);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Não foi possível entrar.';
+      if (/invalid login credentials/i.test(msg)) {
+        setError(
+          'E-mail ou senha incorretos. Se você sempre entrou pelo Google, acesse primeiro no PC em Configurações → Senha de Acesso para definir sua senha.'
+        );
+      } else {
+        setError(msg);
+      }
+      setLoading(false);
+    }
+  }
+
   return (
     <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--bg-page)] text-[var(--text-main)]">
-      <div className="w-full max-w-sm card-surface rounded-3xl p-8 sm:p-10 text-center space-y-7 animate-pop-in">
+      <div className="w-full max-w-sm card-surface rounded-3xl p-7 sm:p-9 text-center space-y-6 animate-pop-in">
         <div className="space-y-3">
           <img
             src="/logo-studyflow.png"
@@ -40,20 +98,95 @@ export default function LoginPage() {
             className="h-12 sm:h-14 mx-auto object-contain hidden dark:block"
           />
           <p className="text-sm text-muted-theme leading-relaxed">
-            Organize seus estudos em um só lugar, sincronizado no PC e no celular.
+            Organize seus estudos em um só lugar, sincronizado no PC, iPad e celular.
           </p>
         </div>
 
         {error && (
-          <div className="p-3 rounded-xl bg-rose-500/12 border border-rose-500/30 text-rose-600 text-xs text-left">
+          <div className="p-3 rounded-xl bg-rose-500/12 border border-rose-500/30 text-rose-600 dark:text-rose-300 text-xs text-left leading-relaxed">
             {error}
           </div>
         )}
 
+        {infoMsg && (
+          <div className="p-3 rounded-xl bg-emerald-500/12 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs text-left leading-relaxed">
+            {infoMsg}
+          </div>
+        )}
+
+        <form onSubmit={handleEmailLogin} className="space-y-3 text-left">
+          <div>
+            <label className="block text-[11px] font-bold text-muted-theme mb-1">
+              E-mail da conta
+            </label>
+            <input
+              type="email"
+              required
+              autoComplete="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="seu@email.com"
+              className="w-full rounded-xl subtle-surface border border-theme px-3.5 py-2.5 text-sm"
+            />
+          </div>
+
+          {mode === 'password' && (
+            <div>
+              <label className="block text-[11px] font-bold text-muted-theme mb-1">
+                Senha
+              </label>
+              <input
+                type="password"
+                required
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Sua senha definida em Configurações"
+                className="w-full rounded-xl subtle-surface border border-theme px-3.5 py-2.5 text-sm"
+              />
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full py-3 px-4 rounded-2xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-sm transition disabled:opacity-60 shadow-sm"
+          >
+            {loading
+              ? 'Entrando...'
+              : mode === 'password'
+              ? 'Entrar com E-mail e Senha'
+              : 'Enviar link de acesso no E-mail'}
+          </button>
+
+          <div className="text-center">
+            <button
+              type="button"
+              onClick={() => {
+                setMode((m) => (m === 'password' ? 'otp' : 'password'));
+                setError(null);
+                setInfoMsg(null);
+              }}
+              className="text-[11px] font-semibold text-teal-600 dark:text-teal-400 hover:underline"
+            >
+              {mode === 'password'
+                ? 'Prefiro receber um link de acesso por e-mail'
+                : 'Voltar para login com senha'}
+            </button>
+          </div>
+        </form>
+
+        <div className="flex items-center gap-3">
+          <div className="h-px flex-1 bg-[var(--border-main)]" />
+          <span className="text-[11px] font-semibold text-muted-theme uppercase">ou</span>
+          <div className="h-px flex-1 bg-[var(--border-main)]" />
+        </div>
+
         <button
+          type="button"
           onClick={handleGoogleLogin}
           disabled={loading}
-          className="w-full flex items-center justify-center gap-3 py-3.5 px-5 rounded-2xl bg-teal-600 hover:bg-teal-500 text-white font-semibold text-sm transition disabled:opacity-60 shadow-sm"
+          className="w-full flex items-center justify-center gap-3 py-3 px-5 rounded-2xl subtle-surface border border-theme hover:border-teal-500/50 font-semibold text-sm transition disabled:opacity-60"
         >
           <span className="w-6 h-6 rounded-full bg-white flex items-center justify-center shrink-0">
             <svg className="w-4 h-4" viewBox="0 0 24 24">
@@ -75,7 +208,7 @@ export default function LoginPage() {
               />
             </svg>
           </span>
-          {loading ? 'Conectando...' : 'Continuar com Google'}
+          Continuar com Google
         </button>
 
         <p className="text-[11px] text-muted-theme">
