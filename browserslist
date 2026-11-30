@@ -1,0 +1,4 @@
+ios_saf >= 12
+safari >= 12
+chrome >= 70
+firefox >= 70

@@ -943,17 +943,22 @@ export function ProfileSelectorClient({
               return (
                 <div
                   key={p.id}
-                  onClick={() => router.push(`/p/${p.id}`)}
-                  className="group relative cursor-pointer card-surface rounded-2xl p-5 hover:border-teal-500/50 hover:shadow-md transition-all flex flex-col justify-between gap-4"
+                  className="group relative card-surface rounded-2xl hover:border-teal-500/50 hover:shadow-md transition-all flex flex-col justify-between"
                 >
                   <button
+                    type="button"
                     onClick={(e) => handleDeleteProfile(p.id, p.name, e)}
                     title="Excluir perfil"
                     aria-label={`Excluir perfil ${p.name}`}
-                    className="opacity-0 group-hover:opacity-100 absolute top-4 right-4 p-1.5 rounded-lg subtle-surface hover:bg-rose-500/15 text-muted-theme hover:text-rose-600 transition"
+                    className="opacity-0 group-hover:opacity-100 absolute top-4 right-4 z-10 p-1.5 rounded-lg subtle-surface hover:bg-rose-500/15 text-muted-theme hover:text-rose-600 transition"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
+
+                  <a
+                    href={`/p/${p.id}`}
+                    className="p-5 flex-1 flex flex-col justify-between gap-4 cursor-pointer no-underline text-inherit"
+                  >
 
                   <div>
                     <div className="flex items-center gap-3 mb-3">
@@ -1000,6 +1005,7 @@ export function ProfileSelectorClient({
                     <span>Abrir espaço de estudo</span>
                     <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
                   </div>
+                  </a>
                 </div>
               );
             })}

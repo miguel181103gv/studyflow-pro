@@ -334,6 +334,8 @@ export default function ProgressoEditalPage() {
   const [newSubjectName, setNewSubjectName] = useState('');
   const [newSubjectColor, setNewSubjectColor] = useState('#0d9488');
   const [editSubjectColor, setEditSubjectColor] = useState('#0d9488');
+  const [newSubjectCategory, setNewSubjectCategory] = useState('Conhecimentos Específicos');
+  const [editSubjectCategory, setEditSubjectCategory] = useState('Conhecimentos Específicos');
   const [editingSubjectId, setEditingSubjectId] = useState<string | null>(null);
   const [draggedSubId, setDraggedSubId] = useState<string | null>(null);
   const [dragOverSubId, setDragOverSubId] = useState<string | null>(null);
@@ -1267,7 +1269,7 @@ export default function ProgressoEditalPage() {
           onSubmit={async (e) => {
             e.preventDefault();
             if (!newSubjectName.trim()) return;
-            const created = await addSubject(newSubjectName.trim(), 'Personalizada', newSubjectColor);
+            const created = await addSubject(newSubjectName.trim(), newSubjectCategory, newSubjectColor);
             if (created) {
               setOpenSubjects((prev) => ({ ...prev, [created.id]: true }));
             }
@@ -1289,6 +1291,16 @@ export default function ProgressoEditalPage() {
                 placeholder="Nome da nova matéria ou disciplina..."
                 className="flex-1 rounded-xl subtle-surface border border-theme px-4 py-2.5 text-sm"
               />
+              <select
+                value={newSubjectCategory}
+                onChange={(e) => setNewSubjectCategory(e.target.value)}
+                className="rounded-xl subtle-surface border border-theme px-3 py-2.5 text-xs font-semibold shrink-0"
+                title="Tipo de conhecimento da matéria"
+              >
+                <option value="Conhecimentos Específicos">Conhecimentos Específicos</option>
+                <option value="Conhecimentos Gerais">Conhecimentos Gerais</option>
+                <option value="Personalizada">Personalizada</option>
+              </select>
             </div>
             <div className="flex gap-2">
               <button
@@ -1697,9 +1709,10 @@ export default function ProgressoEditalPage() {
                           await updateSubject(sub.id, {
                             name: editSubjectName.trim(),
                             color: editSubjectColor,
+                            category: editSubjectCategory,
                           });
                           setEditingSubjectId(null);
-                          notify('Matéria e cor atualizadas!', 'success');
+                          notify('Matéria atualizada!', 'success');
                         }}
                         className="flex flex-col gap-2.5 flex-1"
                       >
@@ -1712,8 +1725,18 @@ export default function ProgressoEditalPage() {
                             autoFocus
                             value={editSubjectName}
                             onChange={(e) => setEditSubjectName(e.target.value)}
-                            className="flex-1 rounded-xl subtle-surface border border-theme px-3 py-1.5 text-xs font-semibold"
+                            className="flex-1 rounded-xl subtle-surface border border-theme px-3 py-1.5 text-xs font-semibold min-w-[140px]"
                           />
+                          <select
+                            value={editSubjectCategory}
+                            onChange={(e) => setEditSubjectCategory(e.target.value)}
+                            className="rounded-xl subtle-surface border border-theme px-2.5 py-1.5 text-xs font-semibold shrink-0"
+                            title="Tipo de conhecimento da matéria"
+                          >
+                            <option value="Conhecimentos Específicos">Conhecimentos Específicos</option>
+                            <option value="Conhecimentos Gerais">Conhecimentos Gerais</option>
+                            <option value="Personalizada">Personalizada</option>
+                          </select>
                           <button
                             type="submit"
                             className="px-3 py-1.5 rounded-xl bg-teal-600 text-white text-xs font-bold inline-flex items-center gap-1"
@@ -1842,6 +1865,7 @@ export default function ProgressoEditalPage() {
                             onClick={() => {
                               setEditSubjectName(sub.name);
                               setEditSubjectColor(sub.color || '#0d9488');
+                              setEditSubjectCategory(sub.category || 'Conhecimentos Específicos');
                               setEditingSubjectId(sub.id);
                             }}
                             className="px-2.5 py-1.5 rounded-xl subtle-surface hover:opacity-85 text-xs font-semibold inline-flex items-center gap-1 text-muted-theme hover:text-[var(--text-main)]"

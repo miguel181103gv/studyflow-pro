@@ -146,6 +146,26 @@ const IOS12_POLYFILL_SCRIPT = `
       this.disconnect = function() {};
     };
   }
+  if (typeof window !== 'undefined' && typeof window.AbortController === 'undefined') {
+    window.AbortController = function() {
+      this.signal = { aborted: false, addEventListener: function() {}, removeEventListener: function() {} };
+      this.abort = function() { this.signal.aborted = true; };
+    };
+  }
+  if (typeof window !== 'undefined' && /iPad|iPhone|iPod/.test(navigator.userAgent) && /OS 1[0-3]_/.test(navigator.userAgent)) {
+    window.addEventListener('error', function(ev) {
+      try {
+        var box = document.getElementById('sf-ios-err');
+        if (!box) {
+          box = document.createElement('div');
+          box.id = 'sf-ios-err';
+          box.style.cssText = 'position:fixed;bottom:8px;left:8px;right:8px;z-index:99999;background:#7f1d1d;color:#fff;font-size:11px;padding:8px 12px;border-radius:10px;font-family:monospace;word-break:break-word;';
+          document.body && document.body.appendChild(box);
+        }
+        box.textContent = 'iOS JS: ' + (ev.message || 'Erro') + (ev.filename ? ' (' + ev.filename.split('/').pop() + ':' + ev.lineno + ')' : '');
+      } catch (e) {}
+    });
+  }
 })();
 `;
 
