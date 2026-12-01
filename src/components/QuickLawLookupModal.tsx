@@ -3,10 +3,12 @@
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useProfile } from './ProfileProvider';
+import { useGlobal } from './GlobalProvider';
 import { CLOUD_SYNC_EVENT, pushLeiSecaToCloud } from '@/lib/cloudSync';
 import { parseLeiSecaBlocks } from '@/lib/leiSecaParser';
 import { LegalBlocksView } from './LegalBlocksView';
 import {
+  Check,
   Edit3,
   ExternalLink,
   Globe,
@@ -144,6 +146,7 @@ export function QuickLawLookupModal({
   onClose: () => void;
 }) {
   const { profile } = useProfile();
+  const { notify } = useGlobal();
   const router = useRouter();
   const profileId = profile?.id || 'default';
 
@@ -549,7 +552,7 @@ export function QuickLawLookupModal({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3.5 border-t border-theme flex items-center justify-between gap-2 bg-[var(--bg-subtle)]/40">
+        <div className="px-5 py-3.5 border-t border-theme flex flex-wrap items-center justify-between gap-2 bg-[var(--bg-subtle)]/40">
           <button
             type="button"
             onClick={() => {
@@ -565,13 +568,84 @@ export function QuickLawLookupModal({
             <ExternalLink className="w-3.5 h-3.5" />
             {result?.source === 'jurisprudencia' ? 'Abrir em Jurisprudência' : 'Abrir na Lei Seca'}
           </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold"
-          >
-            Fechar e voltar
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3.5 py-2 rounded-xl subtle-surface border border-theme text-xs font-semibold hover:opacity-85"
+            >
+              Fechar
+            </button>
+            {result && (
+              <button
+                type="button"
+                onClick={() => {
+                  const phrase = initialText.trim();
+                  const effectiveArticle = (articleInput || result.title || phrase).trim();
+                  const effectiveLaw = (lawInput || result.lawName || '').trim();
+                  if (phrase) {
+                    const ovKey = `sf_law_ref_overrides_${profileId}`;
+                    try {
+                      const rawOv = localStorage.getItem(ovKey);
+                      const prevOv = rawOv ? JSON.parse(rawOv) : [];
+                      const listOv = Array.isArray(prevOv) ? prevOv : [];
+                      const normPhrase = phrase.toLowerCase();
+                      const nextOv = [
+                        { phrase, article: effectiveArticle, lawHint: effectiveLaw },
+                        ...listOv.filter(
+                          (x: { phrase?: string }) => (x?.phrase || '').trim().toLowerCase() !== normPhrase
+                        ),
+                      ].slice(0, 300);
+                      localStorage.setItem(ovKey, JSON.stringify(nextOv));
+                      window.dispatchEvent(new Event('sf-law-overrides-updated'));
+                    } catch {
+                      // ignore
+                    }
+                  }
+                  if (result.source !== 'jurisprudencia' && !result.savedId && result.text) {
+                    const lsKey = `sf_lei_seca_${profileId}`;
+                    const now = new Date().toISOString();
+                    try {
+                      const rawLs = localStorage.getItem(lsKey);
+                      const prevLs = rawLs ? JSON.parse(rawLs) : [];
+                      const created: LeiSecaStored = {
+                        id: `ls_manual_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                        subjectId: '',
+                        lawName: effectiveLaw,
+                        title: effectiveArticle,
+                        rawText: result.text,
+                        note: '',
+                        studied: false,
+                        readCount: 0,
+                        highlights: {},
+                        createdAt: now,
+                        updatedAt: now,
+                      };
+                      localStorage.setItem(
+                        lsKey,
+                        JSON.stringify(Array.isArray(prevLs) ? [created, ...prevLs] : [created])
+                      );
+                      if (profile?.user_id && profile?.id) {
+                        pushLeiSecaToCloud(profile.user_id, profile.id);
+                      }
+                      window.dispatchEvent(new CustomEvent(CLOUD_SYNC_EVENT, { detail: { scope: 'lei-seca' } }));
+                    } catch {
+                      // ignore
+                    }
+                  }
+                  notify(
+                    `Link "${phrase || effectiveArticle}" salvo (${effectiveLaw || 'Lei Seca'})!`,
+                    'success'
+                  );
+                  onClose();
+                }}
+                className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm"
+              >
+                <Check className="w-3.5 h-3.5" />
+                Salvar e fechar
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>
