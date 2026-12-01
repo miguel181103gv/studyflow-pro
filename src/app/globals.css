@@ -189,7 +189,7 @@ button:active:not(:disabled) {
 /* Ajustes de legibilidade e layout para iPad e Safari antigo (iOS 12/13) */
 html,
 body {
-  overflow-x: hidden;
+  overflow-x: clip;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
 }

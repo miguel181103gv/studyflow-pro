@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useProfile } from '@/components/ProfileProvider';
 import { CLOUD_SYNC_EVENT, pushLeiSecaToCloud } from '@/lib/cloudSync';
@@ -944,6 +945,24 @@ export default function LeiSecaPage() {
 
   // Recolher/Expandir
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
+  const [jurisList, setJurisList] = useState<
+    { id: string; tribunal: string; tipo: string; numero: string; status: string; artigos_relacionados?: string[] }[]
+  >([]);
+
+  useEffect(() => {
+    const loadJuris = () => {
+      try {
+        const raw = localStorage.getItem(`sf_jurisprudencia_${profile?.id || 'default'}`);
+        const parsed = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(parsed)) setJurisList(parsed);
+      } catch {
+        setJurisList([]);
+      }
+    };
+    loadJuris();
+    window.addEventListener(CLOUD_SYNC_EVENT, loadJuris);
+    return () => window.removeEventListener(CLOUD_SYNC_EVENT, loadJuris);
+  }, [profile?.id]);
   const [visibleArticleCount, setVisibleArticleCount] = useState(20);
   const autoCollapsedLegacyRef = React.useRef(false);
 
@@ -2196,6 +2215,51 @@ export default function LeiSecaPage() {
                         </div>
                       </div>
                     )}
+
+                    {(() => {
+                      if (jurisList.length === 0) return null;
+                      const artNumsInCard = new Set(
+                        artBlocks
+                          .map((b) => b.marker.match(/\d+(?:\.\d{3})*/)?.[0]?.replace(/\./g, ''))
+                          .filter(Boolean)
+                      );
+                      if (artNumsInCard.size === 0) return null;
+                      const lawLow = (art.lawName || '').toLowerCase();
+                      const linked = jurisList.filter((j) =>
+                        (j.artigos_relacionados || []).some((ref) => {
+                          const m = ref.match(/\bart\.?\s*(\d+(?:\.\d{3})*)/i);
+                          if (!m) return false;
+                          const num = m[1].replace(/\./g, '');
+                          if (!artNumsInCard.has(num)) return false;
+                          if (lawLow && /\b(clt|cf|cpc|cc|cp|ctn|cdc)\b/i.test(ref)) {
+                            const refLaw = ref.match(/\b(clt|cf|cpc|cc|cp|ctn|cdc)\b/i)?.[1]?.toLowerCase() || '';
+                            if (refLaw && !lawLow.includes(refLaw)) return false;
+                          }
+                          return true;
+                        })
+                      );
+                      if (linked.length === 0) return null;
+                      return (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-theme/60">
+                          <span className="text-[11px] font-bold text-muted-theme mr-1">
+                            Jurisprudência relacionada:
+                          </span>
+                          {linked.slice(0, 8).map((j) => (
+                            <Link
+                              key={j.id}
+                              href={`/p/${profile?.id}/jurisprudencia?q=${encodeURIComponent(`${j.tipo} ${j.numero}`)}`}
+                              className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border transition ${
+                                j.status === 'cancelada'
+                                  ? 'subtle-surface border-theme text-muted-theme line-through'
+                                  : 'bg-teal-600/12 border-teal-500/30 text-teal-700 dark:text-teal-300 hover:bg-teal-600/20'
+                              }`}
+                            >
+                              {j.tipo} {j.numero} – {j.tribunal}
+                            </Link>
+                          ))}
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
               </div>

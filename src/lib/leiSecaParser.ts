@@ -155,6 +155,7 @@ export function normalizeLegalOrdinalsAndSpaces(raw: string): string {
     )
     .replace(/\bn\s+o\s+(?=\d)/gi, 'nº ')
     .replace(/\bn\s+a\s+(?=\d)/gi, 'nª ')
+    .replace(/\b(Art\.?\s*\d+(?:\.\d{3})*(?:-[A-Z0-9]+)?)\s+\./gi, '$1.')
     .replace(/\b(Art\.?\s*\d+(?:\.\d{3})*)\s+[oº°]\b/gi, '$1º')
     .replace(/\b(Art\.?\s*\d+(?:\.\d{3})*)\s+[aª]\b/gi, '$1ª')
     .replace(/(§\s*\d+)\s+[oº°]\b/gi, '$1º')
@@ -223,11 +224,11 @@ export function parseLeiSecaBlocks(rawText: string, lawPrefix = 'LEI'): LegalBlo
 
   let normalized = normalizeLegalOrdinalsAndSpaces(rawText);
 
-  // Quebra antes de marcadores legais caso venham colados após ':', ';' ou '.'
+  // Quebra antes de marcadores legais caso venham colados após ':', ';', '.' ou ')' (ex.: após anotações "(Incluído pela Lei...)")
   normalized = normalized
-    .replace(/([.;:])\s+(Art\.\s*\d+(?:\.\d{3})*[º°oª]?(?:-[A-Z0-9]+)?)/g, '$1\n$2')
-    .replace(/([.;:])\s+(Parágrafo\s+único\.?)/gi, '$1\n$2')
-    .replace(/([.;:])\s+(§§?\s*\d+[º°oª]?(?:-[A-Z0-9]+)?)/gi, '$1\n$2')
+    .replace(/([.;:)])\s+(Art\.\s*\d+(?:\.\d{3})*[º°oª]?(?:-[A-Z0-9]+)?\s*\.?)/g, '$1\n$2')
+    .replace(/([.;:)])\s+(Parágrafo\s+único\.?)/gi, '$1\n$2')
+    .replace(/([.;:)])\s+(§§?\s*\d+[º°oª]?(?:-[A-Z0-9]+)?)/gi, '$1\n$2')
     .replace(
       /([.;:])\s+((?:X{0,3}(?:IX|IV|V?I{0,3})|L(?:X{0,3}(?:IX|IV|V?I{0,3}))?|C)\s*[-–—])/g,
       '$1\n$2'
@@ -255,7 +256,7 @@ export function parseLeiSecaBlocks(rawText: string, lawPrefix = 'LEI'): LegalBlo
   );
 
   // Regex estritas de início de linha
-  const artRe = /^(Art\.\s*\d+(?:\.\d{3})*[º°oª]?(?:-[A-Z0-9]+)?\.?)\s*(.*)$/;
+  const artRe = /^(Art\.\s*\d+(?:\.\d{3})*[º°oª]?(?:-[A-Z0-9]+)?\s*\.?)\s*(.*)$/;
   const ecHeaderRe =
     /^(Emenda\s+Constitucional(?:\s+de\s+Revisão)?\s*(?:n[º°]?\s*)?\d+(?:[\/,][^\n]*)?)\s*(.*)$/i;
   const parUnicoRe = /^(Parágrafo\s+único\.?)\s*[-–—]?\s*(.*)$/i;

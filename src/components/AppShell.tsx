@@ -47,6 +47,7 @@ import {
   ListChecks,
   BookA,
   Scale,
+  Gavel,
   Sparkles,
   Loader2,
 } from 'lucide-react';
@@ -101,6 +102,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
       { href: '/agenda', label: 'Agenda & Notas', icon: CalendarDays },
       { href: '/estudos', label: 'Edital Verticalizado', icon: CheckSquare },
       { href: '/lei-seca', label: 'Lei Seca', icon: Scale },
+      { href: '/jurisprudencia', label: 'Jurisprudência', icon: Gavel },
     ],
   },
   {

@@ -916,6 +916,53 @@ ${String(rawText).slice(0, 12000)}`;
       return NextResponse.json({ ok: true, data: { formattedText: formattedText.trim() } });
     }
 
+    if (action === 'enrich_jurisprudencia') {
+      const {
+        tribunal = 'TST',
+        tipo = 'Súmula',
+        numero = '',
+        texto = '',
+        subjectNames = [],
+        mode = 'full', // 'full' | 'flashcards'
+      } = body;
+      if (!String(texto).trim()) {
+        return NextResponse.json({ error: 'Envie o texto do enunciado.' }, { status: 400 });
+      }
+      const subjectsHint =
+        Array.isArray(subjectNames) && subjectNames.length > 0
+          ? `Matérias disponíveis no edital do aluno: ${subjectNames.join(', ')}.`
+          : '';
+
+      const prompt = `Você é um especialista em jurisprudência trabalhista e tribunais superiores para concursos da banca FCC (TRT).
+REGRA ABSOLUTA E INVIOLÁVEL SOBRE O TEXTO DO ENUNCIADO:
+"Copie o texto exatamente como está, sem alterar nenhuma palavra, pontuação ou numeração."
+Você só pode inserir quebras de linha para organizar visualmente parágrafos ou itens romanos (I -, II -, III -), mantendo TODAS as palavras, letras, acentos e pontuações 100% idênticos ao original.
+
+${subjectsHint}
+
+Enunciado: ${tipo} ${numero} - ${tribunal}
+TEXTO ORIGINAL:
+${String(texto).slice(0, 6000)}
+
+Retorne APENAS um JSON válido no formato:
+{
+  "suggestedSubjectName": "nome exato de uma das matérias disponíveis (ou string vazia se nenhuma servir)",
+  "relatedArticles": ["ex: CLT art. 59", "ex: CF art. 7º"],
+  "formattedText": "cópia 100% literal do TEXTO ORIGINAL, podendo apenas ajustar quebras de linha entre itens/parágrafos",
+  "flashcards": [
+    {
+      "front": "Pergunta objetiva estilo FCC testando palavra-chave ou exceção deste enunciado (${tipo} ${numero} - ${tribunal})",
+      "back": "Resposta direta baseada estritamente no enunciado literal"
+    }
+  ]
+}
+Gere ${mode === 'flashcards' ? '2 a 3 flashcards cirúrgicos focados nas palavras-chave que a FCC costuma trocar' : '1 a 2 flashcards focados em palavras-chave do enunciado'}.`;
+
+      const rawResp = await callGemini([{ text: prompt }], true, false, false);
+      const parsed = extractJsonObject(rawResp);
+      return NextResponse.json({ ok: true, data: parsed });
+    }
+
     if (action === 'explain_for_child') {
       const { title = '', content = '', context = '', mode = 'explanation' } = body;
       if (!String(content).trim() && !String(title).trim()) {

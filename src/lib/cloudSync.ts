@@ -10,7 +10,8 @@ export type CloudSyncScope =
   | 'lei-seca'
   | 'agenda'
   | 'simulados-gen'
-  | 'standby';
+  | 'standby'
+  | 'jurisprudencia';
 
 export function dispatchCloudSync(scope: CloudSyncScope) {
   if (typeof window === 'undefined') return;
@@ -619,4 +620,74 @@ export function mergeStandbySubjectsFromCloud(
   }
   dispatchCloudSync('standby');
   return chosen.ids;
+}
+
+// ---------------------------------------------------------------------------
+// 7. JURISPRUDÊNCIA (Súmulas, OJs, Teses, Informativos)
+// ---------------------------------------------------------------------------
+export function pushJurisprudenciaToCloud(userId: string, profileId: string) {
+  if (!userId || !profileId) return;
+  schedulePush(`juris:${profileId}`, async () => {
+    const items = safeReadJson<Array<{ id: string; updatedAt?: string }>>(
+      `sf_jurisprudencia_${profileId}`,
+      []
+    );
+    const deletedIds = getDeletedIds('jurisprudencia', profileId);
+    await upsertSyncRow(
+      userId,
+      profileId,
+      '__SYNC_JURISPRUDENCIA__',
+      'Sincronização Jurisprudência',
+      { items, deletedIds, updatedAt: Date.now() }
+    );
+  });
+}
+
+export function mergeJurisprudenciaFromCloud(
+  userId: string,
+  profileId: string,
+  cloudContent: string | null | undefined
+) {
+  const localItems = safeReadJson<Array<{ id: string; updatedAt?: string }>>(
+    `sf_jurisprudencia_${profileId}`,
+    []
+  );
+  const localDel = getDeletedIds('jurisprudencia', profileId);
+
+  let cloudItems: Array<{ id: string; updatedAt?: string }> = [];
+  let cloudDel: string[] = [];
+  if (cloudContent) {
+    try {
+      const parsed = JSON.parse(cloudContent);
+      if (parsed && typeof parsed === 'object') {
+        if (Array.isArray(parsed.items)) cloudItems = parsed.items;
+        if (Array.isArray(parsed.deletedIds)) cloudDel = parsed.deletedIds;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const deletedSet = new Set([...localDel, ...cloudDel]);
+  const byId = new Map<string, { id: string; updatedAt?: string }>();
+  for (const it of cloudItems) {
+    if (it?.id && !deletedSet.has(it.id)) byId.set(it.id, it);
+  }
+  let localHadNewer = false;
+  for (const it of localItems) {
+    if (!it?.id || deletedSet.has(it.id)) continue;
+    const prev = byId.get(it.id);
+    if (!prev || (it.updatedAt || '') > (prev.updatedAt || '')) {
+      byId.set(it.id, it);
+      localHadNewer = true;
+    }
+  }
+
+  safeWriteJson(`sf_jurisprudencia_${profileId}`, Array.from(byId.values()));
+  safeWriteJson(`sf_sync_deleted_jurisprudencia_${profileId}`, Array.from(deletedSet).slice(0, 500));
+
+  if ((localHadNewer || localDel.length > cloudDel.length) && userId) {
+    pushJurisprudenciaToCloud(userId, profileId);
+  }
+  dispatchCloudSync('jurisprudencia');
 }

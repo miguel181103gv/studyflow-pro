@@ -6,6 +6,7 @@ import { mergeDictionaryLists, readLocalDictionary, syncDictionaryToCloud, write
 import {
   mergeAgendaFromCloud,
   mergeGeneratedSimuladosFromCloud,
+  mergeJurisprudenciaFromCloud,
   mergeLeiSecaFromCloud,
   mergeQuestionsFromCloud,
   mergeStandbySubjectsFromCloud,
@@ -559,11 +560,13 @@ export function ProfileProvider({
     const agendaSyncRow = allReports.find((r) => String(r.period_type) === '__SYNC_AGENDA__');
     const simGenSyncRow = allReports.find((r) => String(r.period_type) === '__SYNC_SIMULADOS_GEN__');
     const standbySyncRow = allReports.find((r) => String(r.period_type) === '__SYNC_STANDBY__');
+    const jurisSyncRow = allReports.find((r) => String(r.period_type) === '__SYNC_JURISPRUDENCIA__');
     mergeTopicNotesFromCloud(user.id, profileId, notesSyncRow?.content_markdown);
     mergeQuestionsFromCloud(user.id, profileId, questionsSyncRow?.content_markdown);
     mergeLeiSecaFromCloud(user.id, profileId, leiSecaSyncRow?.content_markdown);
     mergeAgendaFromCloud(user.id, profileId, agendaSyncRow?.content_markdown);
     mergeGeneratedSimuladosFromCloud(user.id, profileId, simGenSyncRow?.content_markdown);
+    mergeJurisprudenciaFromCloud(user.id, profileId, jurisSyncRow?.content_markdown);
     const mergedStandby = mergeStandbySubjectsFromCloud(
       user.id,
       profileId,
