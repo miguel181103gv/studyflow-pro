@@ -13,6 +13,7 @@ import { dispatchDictionaryUpdated, type DictEntryLite } from './DictionaryText'
 import { syncDictionaryToCloud } from '@/lib/dictSync';
 import { findSimilarItems } from '@/lib/similarity';
 import { DuplicateWarningBanner } from './DuplicateWarningBanner';
+import { QuickLawLookupModal } from './QuickLawLookupModal';
 import {
   Home,
   RefreshCw,
@@ -192,6 +193,7 @@ export function AppShell({
 
   // Grifo rápido (qualquer texto selecionado em qualquer tela -> Matéria + Tópico)
   const [quickHlOpen, setQuickHlOpen] = useState(false);
+  const [quickLawText, setQuickLawText] = useState<string | null>(null);
   const [quickHlText, setQuickHlText] = useState('');
   const [quickHlNote, setQuickHlNote] = useState('');
   const [quickHlSubjectId, setQuickHlSubjectId] = useState('');
@@ -1220,12 +1222,27 @@ export function AppShell({
                 + Dicionário
               </button>
             )}
+            {selDictMenu.text.length <= 90 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const chosen = selDictMenu.text;
+                  setSelDictMenu(null);
+                  setQuickLawText(chosen);
+                }}
+                title="Consultar como artigo de lei, súmula ou OJ (com escolha manual da lei)"
+                className={`px-3 py-2 inline-flex items-center gap-1.5 hover:bg-indigo-600/85 transition whitespace-nowrap ${
+                  selDictMenu.text.length <= 65 ? 'border-l border-white/15' : ''
+                }`}
+              >
+                <Scale className="w-3.5 h-3.5 text-indigo-300" />
+                Lei
+              </button>
+            )}
             <button
               type="button"
               onClick={() => openQuickHighlightModal(selDictMenu.text)}
-              className={`px-3 py-2 inline-flex items-center gap-1.5 hover:bg-amber-500/80 transition whitespace-nowrap ${
-                selDictMenu.text.length <= 65 ? 'border-l border-white/15' : ''
-              }`}
+              className="px-3 py-2 border-l border-white/15 inline-flex items-center gap-1.5 hover:bg-amber-500/80 transition whitespace-nowrap"
             >
               <Highlighter className="w-3.5 h-3.5 text-amber-300" />
               + Grifos
@@ -1240,6 +1257,14 @@ export function AppShell({
             </button>
           </div>
         </div>
+      )}
+
+      {/* Modal Rápido: Consultar Lei / Súmula a partir de texto selecionado */}
+      {quickLawText && (
+        <QuickLawLookupModal
+          initialText={quickLawText}
+          onClose={() => setQuickLawText(null)}
+        />
       )}
 
       {/* Modal Rápido: Salvar trecho selecionado nas Partes Grifadas */}
