@@ -39,6 +39,7 @@ import {
   Edit3,
   FileUp,
   Gavel,
+  Globe,
   Highlighter,
   Layers,
   Loader2,
@@ -103,6 +104,104 @@ export default function JurisprudenciaPage() {
   // Estado de carregamento de IA por cartão
   const [aiBusyId, setAiBusyId] = useState<string | null>(null);
   const [aiBusyKind, setAiBusyKind] = useState<'enrich' | 'flashcards' | null>(null);
+
+  // Busca na internet por tema (ex: "férias")
+  const [webThemeInput, setWebThemeInput] = useState('');
+  const [searchingWeb, setSearchingWeb] = useState(false);
+
+  async function handleSearchJurisWeb(customTheme?: string) {
+    const theme = (customTheme ?? webThemeInput ?? searchQuery).trim();
+    if (!theme) {
+      notify('Digite um tema para buscar na internet (ex: férias, horas extras, terceirização).', 'error');
+      return;
+    }
+    setSearchingWeb(true);
+    try {
+      const res = await fetch('/api/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'search_jurisprudencia_web',
+          theme,
+          tribunal: tribunalFilter,
+          tipo: tipoFilter,
+          subjectNames: subjects.map((s) => s.name),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok || !Array.isArray(json.data?.items)) {
+        throw new Error(json.error || 'Não foi possível buscar jurisprudência na internet.');
+      }
+
+      const rawItems = json.data.items as Array<{
+        tribunal?: string;
+        tipo?: string;
+        numero?: string;
+        texto?: string;
+        status?: string;
+        data_status?: string;
+        suggestedSubjectName?: string;
+        artigos_relacionados?: string[];
+        fonte?: string;
+      }>;
+
+      const drafts: EnunciadoDraft[] = rawItems
+        .filter((x) => x?.numero && x?.texto)
+        .map((x, idx) => {
+          const tr: Tribunal =
+            x.tribunal === 'STF' || x.tribunal === 'STJ' || x.tribunal === 'TST'
+              ? x.tribunal
+              : tribunalFilter !== 'ALL'
+              ? tribunalFilter
+              : 'TST';
+          const tp: EnunciadoTipo = ENUNCIADO_TIPOS.includes(x.tipo as EnunciadoTipo)
+            ? (x.tipo as EnunciadoTipo)
+            : 'Súmula';
+          const st: EnunciadoStatus =
+            x.status === 'cancelada' || x.status === 'alterada' || x.status === 'vigente'
+              ? x.status
+              : 'vigente';
+          const matchedSub = x.suggestedSubjectName
+            ? subjects.find(
+                (s) => s.name.trim().toLowerCase() === x.suggestedSubjectName!.trim().toLowerCase()
+              )
+            : undefined;
+          return {
+            tempId: `web_${idx}_${Date.now()}`,
+            tribunal: tr,
+            tipo: tp,
+            numero: String(x.numero).trim(),
+            texto: String(x.texto).trim(),
+            materia:
+              matchedSub?.id || (materiaFilter !== 'ALL' ? materiaFilter : ''),
+            status: st,
+            statusNeedsConfirm: st !== 'vigente',
+            data_status: x.data_status ? String(x.data_status).trim() : undefined,
+            artigos_relacionados: Array.isArray(x.artigos_relacionados)
+              ? x.artigos_relacionados.filter(Boolean)
+              : [],
+            prioridade: 'normal',
+          };
+        });
+
+      if (drafts.length === 0) {
+        notify(`Nenhum enunciado encontrado na internet para "${theme}".`, 'info');
+        return;
+      }
+
+      setBatchFonte(`Busca web: ${theme}`);
+      setBatchPreview(drafts);
+      setShowBatchModal(true);
+      notify(
+        `${drafts.length} enunciado(s) encontrado(s) para "${theme}". Revise a prévia e clique em Salvar!`,
+        'success'
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Erro ao buscar na internet.', 'error');
+    } finally {
+      setSearchingWeb(false);
+    }
+  }
 
   const autoCollapsedRef = useRef(false);
 
@@ -733,14 +832,41 @@ export default function JurisprudenciaPage() {
       {/* Barra de filtros + chips */}
       <div className="card-surface rounded-2xl p-4 space-y-3">
         <div className="flex flex-col md:flex-row gap-2.5">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-muted-theme absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Buscar por número (ex: 85, 331), tribunal, palavra do enunciado ou artigo..."
-              className="w-full rounded-xl subtle-surface border border-theme pl-9 pr-3 py-2 text-xs"
-            />
+          <div className="flex flex-1 gap-2">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-muted-theme absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setWebThemeInput(e.target.value);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && searchQuery.trim() && filteredItems.length === 0) {
+                    e.preventDefault();
+                    void handleSearchJurisWeb(searchQuery);
+                  }
+                }}
+                placeholder="Filtrar ou pesquisar tema (ex: férias, horas extras, 331)..."
+                className="w-full rounded-xl subtle-surface border border-theme pl-9 pr-3 py-2 text-xs"
+              />
+            </div>
+            <button
+              type="button"
+              disabled={searchingWeb}
+              onClick={() => void handleSearchJurisWeb(searchQuery || webThemeInput)}
+              title="Pesquisar na internet Súmulas e OJs sobre este tema e abrir na prévia para salvar"
+              className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50 transition"
+            >
+              {searchingWeb ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Globe className="w-3.5 h-3.5" />
+              )}
+              <span className="hidden sm:inline">
+                {searchingWeb ? 'Buscando...' : 'Buscar na Internet'}
+              </span>
+            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

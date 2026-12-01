@@ -3,6 +3,14 @@ import { NextResponse } from 'next/server';
 export const maxDuration = 60;
 export const dynamic = 'force-dynamic';
 
+const STRICT_LEGAL_ACCURACY_RULE = `
+RIGOR JURÍDICO E FACTUAL OBRIGATÓRIO (LEIA E VALIDE ANTES DE GERAR):
+- Pense profundamente antes de responder. NUNCA chute nem invente números de Súmulas, OJs, Precedentes ou Artigos de lei.
+- Só cite uma Súmula/OJ/Artigo se tiver 100% de certeza de que: (1) o número existe, (2) corresponde exatamente ao tema e (3) está VIGENTE (NÃO cancelada/revogada).
+- Se não tiver certeza absoluta do número, NÃO coloque número — explique apenas a regra jurídica correta com base legal segura.
+- NUNCA deixe rascunhos ou dúvidas no texto final (ex: "Súmula X? Na verdade...", "não existe").
+`;
+
 export async function GET() {
   return NextResponse.json({
     deepseekEnabled: Boolean(process.env.DEEPSEEK_API_KEY?.trim()),
@@ -102,15 +110,28 @@ async function callDeepSeek(
   const dsKey = process.env.DEEPSEEK_API_KEY?.trim();
   if (!dsKey) return null;
 
-  // Somente deepseek-flash suporta Vision (imagens); deepseek-v4-pro é apenas para texto.
+  // Somente deepseek-flash suporta Vision (imagens); para tarefas jurídicas/questões/resumos (preferPro=true),
+  // priorizamos modelo de raciocínio profundo (deepseek-v4-pro / thinking habilitado) para NÃO inventar súmulas nem citar normas canceladas.
   const dsModels = hasImage
     ? ['deepseek-flash']
     : preferPro
-    ? ['deepseek-flash', 'deepseek-v4-pro']
+    ? ['deepseek-v4-pro', 'deepseek-flash', 'deepseek-chat']
     : ['deepseek-flash', 'deepseek-chat'];
+
+  const systemAccuracyGuard = [
+    'Você é um professor jurista e mentor especialista em concursos públicos brasileiros (TRT, FCC, TST, STF, STJ).',
+    'REGRA DE RIGOR JURÍDICO ABSOLUTO (VERIFICAÇÃO ANTES DE ESCREVER):',
+    '1. NUNCA invente número de Súmula, OJ, Tema, Enunciado ou Artigo de lei.',
+    '2. ANTES de citar qualquer Súmula, OJ ou artigo, verifique mentalmente com precisão: (a) se ela realmente existe com esse número; (b) se trata exatamente daquele assunto; (c) se NÃO foi cancelada, superada ou revogada.',
+    '3. NUNCA cite Súmula ou OJ cancelada/revogada como regra vigente (se for estritamente relevante mencionar que foi cancelada, avise explicitamente "[CANCELADA]").',
+    '4. Se não tiver 100% de certeza absoluta do número exato da Súmula, OJ ou artigo, NÃO chute o número — explique apenas a regra jurídica segura ou cite apenas a lei/princípio confirmado.',
+    '5. PROIBIDO "pensar em voz alta" no texto final (nunca escreva dúvidas como "Súmula X? Na verdade..." ou "Súmula X não existe"). O texto entregue ao aluno deve ser 100% revisado, seguro e preciso.',
+    'Responda em PT-BR.' + (jsonMode ? ' Retorne apenas JSON válido.' : ''),
+  ].join(' ');
 
   for (const dsModel of dsModels) {
     try {
+      const useThinking = preferPro && dsModel === 'deepseek-flash';
       const res = await fetch('https://api.deepseek.com/chat/completions', {
         method: 'POST',
         headers: {
@@ -122,18 +143,18 @@ async function callDeepSeek(
           messages: [
             {
               role: 'system',
-              content: jsonMode
-                ? 'Especialista em concursos BR. Responda em PT-BR e retorne apenas JSON válido.'
-                : 'Especialista em concursos BR. Responda em PT-BR.',
+              content: systemAccuracyGuard,
             },
             { role: 'user', content: userContent },
           ],
-          temperature: jsonMode ? 0.2 : 0.4,
-          max_tokens: jsonMode ? 2500 : 4096,
-          ...(dsModel === 'deepseek-flash' ? { thinking: { type: 'disabled' } } : {}),
-          ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
+          temperature: preferPro ? 0.1 : jsonMode ? 0.2 : 0.35,
+          max_tokens: preferPro ? 4096 : jsonMode ? 2500 : 4096,
+          ...(dsModel === 'deepseek-flash'
+            ? { thinking: { type: useThinking ? 'enabled' : 'disabled' } }
+            : {}),
+          ...(jsonMode && !useThinking ? { response_format: { type: 'json_object' } } : {}),
         }),
-        signal: AbortSignal.timeout(hasImage ? 35000 : 24000),
+        signal: AbortSignal.timeout(hasImage ? 35000 : preferPro ? 45000 : 24000),
       });
 
       if (!res.ok) {
@@ -623,6 +644,7 @@ Retorne SOMENTE JSON válido:
         [
           {
             text: `Você é um professor especialista em concursos públicos (${profileName}). Crie ${count} flashcards de alta retenção (estilo Anki, diretos e cobrados em prova) sobre o tópico "${topicTitle}" da matéria "${subjectName}".
+${STRICT_LEGAL_ACCURACY_RULE}
 Retorne SOMENTE um JSON válido neste formato:
 {
   "flashcards": [
@@ -634,6 +656,8 @@ Retorne SOMENTE um JSON válido neste formato:
 }`,
           },
         ],
+        true,
+        false,
         true
       );
       const parsed = extractJsonObject(raw);
@@ -646,6 +670,8 @@ Retorne SOMENTE um JSON válido neste formato:
         [
           {
             text: `Você é um professor especialista em concursos públicos (${profileName}). Crie 5 questões inéditas de múltipla escolha (A, B, C, D) sobre o tópico "${topicTitle}" da matéria "${subjectName}", no estilo das principais bancas (FCC/FGV/Cesgranrio/Cebraspe).
+${STRICT_LEGAL_ACCURACY_RULE}
+- Confira o gabarito de cada questão passo a passo antes de responder para garantir que há exatamente 1 alternativa incontestavelmente correta e 3 distratores realmente incorretos.
 Retorne exatamente um JSON neste formato:
 {
   "questions": [
@@ -659,6 +685,8 @@ Retorne exatamente um JSON neste formato:
 }`,
           },
         ],
+        true,
+        false,
         true
       );
       const parsed = extractJsonObject(raw);
@@ -788,7 +816,7 @@ REGRAS:
 JSON:
 {"corrected_word":"${cleanW}","meaning":"Significado curto e direto no contexto certo.","example":"Frase curta de exemplo na área ou vazio."}`;
 
-      const raw = await callGemini([{ text: prompt }], true);
+      const raw = await callGemini([{ text: `${prompt}\n${STRICT_LEGAL_ACCURACY_RULE}` }], true, false, true);
       const parsed = extractJsonObject(raw);
       return NextResponse.json({ ok: true, data: parsed });
     }
@@ -916,6 +944,67 @@ ${String(rawText).slice(0, 12000)}`;
       return NextResponse.json({ ok: true, data: { formattedText: formattedText.trim() } });
     }
 
+    if (action === 'search_jurisprudencia_web') {
+      const {
+        theme = '',
+        tribunal = 'ALL',
+        tipo = 'ALL',
+        subjectNames = [],
+      } = body;
+      const cleanTheme = String(theme).trim();
+      if (!cleanTheme) {
+        return NextResponse.json({ error: 'Digite um tema para pesquisar (ex: férias, horas extras, terceirização).' }, { status: 400 });
+      }
+
+      const tribHint = tribunal && tribunal !== 'ALL' ? String(tribunal) : 'TST STF STJ';
+      const tipoHint = tipo && tipo !== 'ALL' ? String(tipo) : 'Súmula OR "Orientação Jurisprudencial" OR OJ';
+      const webQuery = `${cleanTheme} ${tipoHint} ${tribHint} jurisprudencia vigente`;
+      const webSnippets = await searchDeepSeekWeb(webQuery, true, 6);
+
+      const subjectsHint =
+        Array.isArray(subjectNames) && subjectNames.length > 0
+          ? `Matérias do edital disponíveis: ${subjectNames.join(', ')}.`
+          : '';
+
+      const prompt = `Você é um pesquisador jurídico especialista em concursos de Tribunais (TRT, banca FCC).
+O estudante quer encontrar as principais Súmulas, Súmulas Vinculantes, OJs (SDI-1, SDI-2, SDC) ou Teses oficiais sobre o tema: "${cleanTheme}".
+${tribunal !== 'ALL' ? `Filtre prioritariamente pelo tribunal: ${tribunal}.` : 'Priorize TST (Súmulas e OJs), STF (Súmulas Vinculantes e Súmulas) e STJ conforme o tema.'}
+${tipo !== 'ALL' ? `Priorize o tipo: ${tipo}.` : ''}
+${subjectsHint}
+
+${webSnippets ? `RESULTADOS REAIS DA WEB (use como fonte primária para conferir números, vigência e redação oficial):
+${webSnippets.slice(0, 9000)}
+` : ''}
+${STRICT_LEGAL_ACCURACY_RULE}
+REGRAS ESPECÍFICAS PARA ESTA BUSCA:
+1. Retorne entre 4 e 10 enunciados REAIS e mais cobrados em prova sobre "${cleanTheme}".
+2. Reproduza o texto oficial LITERAL de cada enunciado (sem resumir ou parafrasear).
+3. Se uma súmula/OJ muito famosa sobre esse tema foi CANCELADA ou declarada inconstitucional (ex: Súmula 450 do TST na ADPF 501), você pode marcá-la com "status": "cancelada" e explicar em "data_status", ou focar nas vigentes — NUNCA marque uma cancelada/superada como "vigente".
+4. Para cada item, escolha tribunal ("TST", "STF" ou "STJ") e tipo exato entre: "Súmula", "Súmula Vinculante", "OJ SDI-1", "OJ SDI-1 Transitória", "OJ SDI-2", "OJ SDC", "Precedente Normativo", "Tese RG", "Tese Repetitivo".
+
+Retorne SOMENTE JSON válido neste formato exato:
+{
+  "items": [
+    {
+      "tribunal": "TST",
+      "tipo": "Súmula",
+      "numero": "81",
+      "texto": "Texto oficial literal completo do enunciado...",
+      "status": "vigente",
+      "data_status": "",
+      "suggestedSubjectName": "Nome exato da matéria do edital (ou vazio)",
+      "artigos_relacionados": ["CLT art. 137"],
+      "fonte": "URL ou fonte oficial consultada"
+    }
+  ]
+}`;
+
+      // Se temos snippets da busca web do DeepSeek, usa raciocínio profundo (preferPro=true); caso contrário usa Google Search grounding (useSearch=true)
+      const raw = await callGemini([{ text: prompt }], true, !webSnippets, true);
+      const parsed = extractJsonObject(raw);
+      return NextResponse.json({ ok: true, data: parsed });
+    }
+
     if (action === 'enrich_jurisprudencia') {
       const {
         tribunal = 'TST',
@@ -1038,7 +1127,7 @@ Retorne SOMENTE JSON válido neste formato exato:
   ]
 }`;
 
-      const raw = await callGemini([{ text: prompt }], true, false, false);
+      const raw = await callGemini([{ text: `${prompt}\n${STRICT_LEGAL_ACCURACY_RULE}` }], true, false, true);
       const data = extractJsonObject(raw);
       return NextResponse.json({ ok: true, data });
     }
@@ -1056,6 +1145,7 @@ Regras:
 - Cubra os conceitos essenciais, regras gerais, exceções, prazos e o que mais cai em prova.
 - Seja claro, direto e didático (fácil de revisar antes da prova).
 - Em cada seção, se houver pegadinha clássica de banca, coloque em "callout".
+${STRICT_LEGAL_ACCURACY_RULE}
 
 Retorne SOMENTE JSON válido neste formato exato:
 {
@@ -1069,7 +1159,7 @@ Retorne SOMENTE JSON válido neste formato exato:
     }
   ]
 }`;
-      const raw = await callGemini([{ text: prompt }], true, false, false);
+      const raw = await callGemini([{ text: prompt }], true, false, true);
       const data = extractJsonObject(raw);
       return NextResponse.json({ ok: true, data });
     }
@@ -1164,6 +1254,7 @@ Enunciado/Texto: ${questionText || '(ver imagem anexa)'}
 Resposta do aluno: ${userAnswer || 'Não informada'}
 Gabarito correto: ${correctAnswer || 'Identifique na questão'}
 
+${STRICT_LEGAL_ACCURACY_RULE}
 Retorne exatamente um JSON:
 {
   "explanation": "Explicação clara, didática e direta do porquê o gabarito está correto e onde costuma estar a pegadinha da banca.",
@@ -1501,10 +1592,12 @@ Retorne SOMENTE JSON válido:
       const prompt = `Gere ${safeCount} questões inéditas nível REAL de prova da banca ${boardLabel}${organHint}, inspiradas no estilo de cobrança de provas anteriores dessa banca/órgão. ${topicContext}.${refBlock}
 Regras:
 1. PROIBIDO questão escolar/infantil, conta solta ou definição seca.
-2. Use sempre SITUAÇÃO-PROBLEMA, CASO PRÁTICO ou análise aplicada, cobrando exceções legais, súmulas e distratores plausíveis da banca ${boardLabel}.
+2. Use sempre SITUAÇÃO-PROBLEMA, CASO PRÁTICO ou análise aplicada, cobrando exceções legais, súmulas VIGENTES e distratores plausíveis da banca ${boardLabel}.
 3. Se houver 2 tópicos citados, faça 1 questão de cada tópico (sem repetir).
 4. Formato: ${isCE ? 'Certo/Errado (C e E)' : 'Múltipla escolha (A-E)'}.
-5. Comentário direto (1-2 frases citando artigo/súmula/regra) sem repetir o enunciado. Não use aspas duplas nos textos (use aspas simples '').
+5. Comentário direto (1-2 frases citando artigo/súmula vigente/regra) sem repetir o enunciado. Não use aspas duplas nos textos (use aspas simples '').
+6. VALIDAÇÃO PRÉVIA OBRIGATÓRIA: confirme que cada questão tem gabarito único e incontestável segundo a lei seca vigente e jurisprudência atual (NUNCA cobre súmula cancelada como vigente e NUNCA invente súmula/artigo).
+${STRICT_LEGAL_ACCURACY_RULE}
 
 JSON:
 {"questions":[{"header":"${boardLabel} · ${subjectName}","statement":"...","options":${
