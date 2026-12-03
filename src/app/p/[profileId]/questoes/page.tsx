@@ -19,6 +19,7 @@ import {
   Sparkles,
   Loader2,
   Pencil,
+  Play,
   Trash2,
   X,
   CheckCircle2,
@@ -54,6 +55,7 @@ interface BankQuestion {
   correct_answer: string;
   explanation?: string;
   prev_wrong_answer?: string;
+  already_done?: boolean;
   created_at: string;
 }
 
@@ -511,6 +513,8 @@ export default function QuestoesPage() {
   const [imgCorrectAnswer, setImgCorrectAnswer] = useState('');
   const [imgPrevWrong, setImgPrevWrong] = useState('');
   const [imgExplanation, setImgExplanation] = useState('');
+  const [imgAlreadyDone, setImgAlreadyDone] = useState(false);
+  const [textAlreadyDone, setTextAlreadyDone] = useState(false);
 
   // Modal de edição de questão já salva
   const [editingQuestion, setEditingQuestion] = useState<BankQuestion | null>(null);
@@ -521,12 +525,46 @@ export default function QuestoesPage() {
   const [editOptions, setEditOptions] = useState<QuizOption[]>([]);
   const [editCorrectAnswer, setEditCorrectAnswer] = useState('');
   const [editExplanation, setEditExplanation] = useState('');
+  const [editAlreadyDone, setEditAlreadyDone] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
   const aiGenJobId = `questoes:${profile?.id || 'default'}`;
   const aiGenJob = aiJobs[aiGenJobId];
   const aiGenerating = aiGenJob?.status === 'running';
   const [targetSubjectId, setTargetSubjectId] = useState('');
   const [targetTopicId, setTargetTopicId] = useState('');
+  const lastTargetStorageKey = `sf_last_question_target_${profile?.id || 'default'}`;
+
+  function loadLastQuestionTarget(): { subjectId: string; topicId: string } {
+    try {
+      const raw = localStorage.getItem(lastTargetStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { subjectId?: string; topicId?: string };
+        if (parsed?.subjectId && subjects.some((s) => s.id === parsed.subjectId)) {
+          const validTopic =
+            parsed.topicId &&
+            topics.some((t) => t.id === parsed.topicId && t.subject_id === parsed.subjectId)
+              ? parsed.topicId
+              : '';
+          return { subjectId: parsed.subjectId, topicId: validTopic };
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return { subjectId: subjects[0]?.id || '', topicId: '' };
+  }
+
+  function saveLastQuestionTarget(subjectId: string, topicId: string | null) {
+    if (!subjectId) return;
+    try {
+      localStorage.setItem(
+        lastTargetStorageKey,
+        JSON.stringify({ subjectId, topicId: topicId || '' })
+      );
+    } catch {
+      // ignore
+    }
+  }
 
   // Modal Quiz Interativo
   const [quizOpen, setQuizOpen] = useState(false);
@@ -727,8 +765,9 @@ export default function QuestoesPage() {
       setTargetSubjectId(selectedScope.subjectId);
       setTargetTopicId('');
     } else {
-      setTargetSubjectId(subjects[0]?.id || '');
-      setTargetTopicId('');
+      const last = loadLastQuestionTarget();
+      setTargetSubjectId(last.subjectId);
+      setTargetTopicId(last.topicId);
     }
   }, [selectedScope, subjects]);
 
@@ -768,7 +807,9 @@ export default function QuestoesPage() {
       );
 
   const getSolvedInfo = (q: BankQuestion) =>
-    solvedMap[q.id] || (q.id.startsWith('err-') ? { hit: false, answeredAt: q.created_at || '' } : null);
+    solvedMap[q.id] ||
+    (q.already_done ? { hit: true, answeredAt: q.created_at || '', alreadyDone: true as const } : null) ||
+    (q.id.startsWith('err-') ? { hit: false, answeredAt: q.created_at || '' } : null);
 
   const visibleScopeQuestions = scopeQuestions
     .filter((q) => {
@@ -808,6 +849,7 @@ export default function QuestoesPage() {
     const subjectIdSnap = effectiveSubjectId;
     const subjectNameSnap = effectiveSubject?.name || '';
     const topicIdSnap = targetTopicId || null;
+    saveLastQuestionTarget(subjectIdSnap, topicIdSnap);
     const topicTitleSnap = effectiveTopic?.title || '';
     const countSnap = aiCount;
     const styleSnap = aiStyle;
@@ -1036,12 +1078,15 @@ export default function QuestoesPage() {
       options: q.options,
       correct_answer: (manualAnswers[i] || q.correct_answer || '').trim().toUpperCase(),
       explanation: q.explanation || '',
+      already_done: textAlreadyDone || undefined,
       created_at: new Date().toISOString(),
     }));
 
+    saveLastQuestionTarget(effectiveSubjectId, targetTopicId || null);
     saveBank([...created, ...questions]);
     setRawTextInput('');
     setManualAnswers({});
+    setTextAlreadyDone(false);
     setShowAddPanel(false);
     notify(
       `${plural(created.length, 'questão adicionada', 'questões adicionadas')} ao quiz na hora!`,
@@ -1115,6 +1160,7 @@ export default function QuestoesPage() {
     setImgCorrectAnswer('');
     setImgPrevWrong('');
     setImgExplanation('');
+    setImgAlreadyDone(false);
   }
 
   async function handleConvertImageToQuiz(file: File) {
@@ -1200,6 +1246,7 @@ export default function QuestoesPage() {
       correct_answer: imgCorrectAnswer.trim().toUpperCase(),
       explanation: imgExplanation.trim(),
       prev_wrong_answer: imgPrevWrong.trim() ? imgPrevWrong.trim().toUpperCase() : undefined,
+      already_done: imgAlreadyDone || undefined,
       created_at: new Date().toISOString(),
     };
 
@@ -1214,6 +1261,7 @@ export default function QuestoesPage() {
       }
     }
 
+    saveLastQuestionTarget(effectiveSubjectId, targetTopicId || null);
     saveBank([created, ...questions]);
     resetImageDraft();
     setShowAddPanel(false);
@@ -1239,6 +1287,23 @@ export default function QuestoesPage() {
     );
     setEditCorrectAnswer(q.correct_answer || '');
     setEditExplanation(q.explanation || '');
+    setEditAlreadyDone(Boolean(q.already_done));
+  }
+
+  function toggleQuestionAlreadyDone(q: BankQuestion) {
+    if (q.id.startsWith('err-')) return;
+    const nextVal = !q.already_done;
+    saveBank(
+      questions.map((item) =>
+        item.id === q.id ? { ...item, already_done: nextVal || undefined } : item
+      )
+    );
+    notify(
+      nextVal
+        ? 'Marcada como já realizada (não será contabilizada novamente nas estatísticas).'
+        : 'Desmarcada de já realizada.',
+      'info'
+    );
   }
 
   async function handleSaveEditedQuestion(e: React.FormEvent) {
@@ -1283,6 +1348,7 @@ export default function QuestoesPage() {
                 options: cleanOptions,
                 correct_answer: editCorrectAnswer.trim().toUpperCase(),
                 explanation: editExplanation.trim(),
+                already_done: editAlreadyDone || undefined,
               }
             : item
         );
@@ -1502,9 +1568,10 @@ ${q.statement}`;
                 <button
                   type="button"
                   onClick={() => {
+                    const last = loadLastQuestionTarget();
                     setSelectedScope({ type: 'all' });
-                    setTargetSubjectId(subjects[0]?.id || '');
-                    setTargetTopicId('');
+                    setTargetSubjectId(last.subjectId);
+                    setTargetTopicId(last.topicId);
                     setAddMode('ai');
                     setShowAddPanel(true);
                   }}
@@ -2209,6 +2276,15 @@ ${q.statement}`;
                             Ignorar parecidas ({parsedPreviewQuestions.length - textImportDuplicates.dupIdx.size} novas)
                           </button>
                         )}
+                      <label className="inline-flex items-center gap-2 text-xs font-semibold text-muted-theme cursor-pointer select-none mr-auto">
+                        <input
+                          type="checkbox"
+                          checked={textAlreadyDone}
+                          onChange={(e) => setTextAlreadyDone(e.target.checked)}
+                          className="rounded border-theme accent-teal-600 w-4 h-4"
+                        />
+                        Já realizada(s) — não contar nas estatísticas
+                      </label>
                       <button
                         type="submit"
                         disabled={parsedPreviewQuestions.length === 0}
@@ -2396,7 +2472,17 @@ ${q.statement}`;
                         </div>
                       </div>
 
-                      <div className="flex justify-end gap-2 pt-2 border-t border-theme">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-theme">
+                        <label className="inline-flex items-center gap-2 text-xs font-semibold text-muted-theme cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={imgAlreadyDone}
+                            onChange={(e) => setImgAlreadyDone(e.target.checked)}
+                            className="rounded border-theme accent-teal-600 w-4 h-4"
+                          />
+                          Já realizada (não contar nas estatísticas)
+                        </label>
+                        <div className="flex justify-end gap-2">
                         <button
                           type="button"
                           onClick={() => {
@@ -2414,6 +2500,7 @@ ${q.statement}`;
                         >
                           Salvar Questão
                         </button>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -2524,7 +2611,17 @@ ${q.statement}`;
                   return (
                     <div
                       key={q.id}
-                      className={`card-surface rounded-2xl p-4 flex flex-col justify-between gap-3 border transition hover:border-teal-500/45 ${
+                      onClick={(e) => { e.stopPropagation(); openEditQuestionModal(q); }}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          openEditQuestionModal(q);
+                        }
+                      }}
+                      title="Clique para abrir, ler detalhes ou editar esta questão"
+                      className={`card-surface rounded-2xl p-4 flex flex-col justify-between gap-3 border transition hover:border-teal-500/55 cursor-pointer ${
                         solvedInfo ? 'border-theme/60 opacity-85' : 'border-theme'
                       }`}
                     >
@@ -2547,16 +2644,40 @@ ${q.statement}`;
                             {solvedInfo && (
                               <span
                                 className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
-                                  solvedInfo.hit
+                                  'alreadyDone' in solvedInfo && solvedInfo.alreadyDone
+                                    ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                                    : solvedInfo.hit
                                     ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                                     : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
                                 }`}
                               >
-                                {solvedInfo.hit ? '✓ Acertou' : '✕ Errou'}
+                                {'alreadyDone' in solvedInfo && solvedInfo.alreadyDone
+                                  ? '✓ Já realizada'
+                                  : solvedInfo.hit
+                                  ? '✓ Acertou'
+                                  : '✕ Errou'}
                               </span>
                             )}
                           </div>
                           <div className="flex items-center gap-0.5 shrink-0">
+                            {!q.id.startsWith('err-') && (
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); toggleQuestionAlreadyDone(q); }}
+                                className={`p-1 rounded-lg transition ${
+                                  q.already_done
+                                    ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400'
+                                    : 'hover:bg-sky-500/15 text-muted-theme hover:text-sky-600'
+                                }`}
+                                title={
+                                  q.already_done
+                                    ? 'Já realizada (clique para desmarcar)'
+                                    : 'Marcar como já realizada (não conta nas estatísticas)'
+                                }
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => openEditQuestionModal(q)}
@@ -2567,7 +2688,7 @@ ${q.statement}`;
                             </button>
                             <button
                               type="button"
-                              onClick={() => void handleDeleteQuestion(q)}
+                              onClick={(e) => { e.stopPropagation(); void handleDeleteQuestion(q); }}
                               className="p-1 rounded-lg hover:bg-rose-500/15 text-muted-theme hover:text-rose-600"
                               title={q.id.startsWith('err-') ? 'Excluir do Caderno de Erros' : 'Excluir questão'}
                             >
@@ -2605,7 +2726,7 @@ ${q.statement}`;
                         </span>
                         <button
                           type="button"
-                          onClick={() => startQuiz([q], `Questão #${i + 1}`)}
+                          onClick={(e) => { e.stopPropagation(); startQuiz([q], `Questão #${i + 1}`); }}
                           className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition ${
                             solvedInfo
                               ? 'subtle-surface border border-theme hover:border-teal-500/50 text-[var(--text-main)]'
@@ -3130,7 +3251,7 @@ ${q.statement}`;
             className="card-surface rounded-3xl p-6 max-w-2xl w-full max-h-[90vh] overflow-y-auto space-y-4 shadow-2xl"
           >
             <div className="flex items-center justify-between gap-2">
-              <h3 className="font-extrabold text-base">Editar Questão</h3>
+              <h3 className="font-extrabold text-base">Detalhes &amp; Edição da Questão</h3>
               <button
                 type="button"
                 onClick={() => setEditingQuestion(null)}
@@ -3292,13 +3413,38 @@ ${q.statement}`;
               />
             </div>
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-theme">
+            {!editingQuestion.id.startsWith('err-') && (
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-muted-theme cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={editAlreadyDone}
+                  onChange={(e) => setEditAlreadyDone(e.target.checked)}
+                  className="rounded border-theme accent-teal-600 w-4 h-4"
+                />
+                Já realizada (não contar novamente nas estatísticas)
+              </label>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-theme">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = editingQuestion;
+                  setEditingQuestion(null);
+                  if (target) startQuiz([target], target.header || 'Questão');
+                }}
+                className="px-3.5 py-2 rounded-xl subtle-surface border border-teal-500/40 text-teal-700 dark:text-teal-300 hover:bg-teal-500/10 text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                Resolver no Quiz
+              </button>
+              <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setEditingQuestion(null)}
                 className="px-4 py-2 rounded-xl subtle-surface text-xs font-bold"
               >
-                Cancelar
+                Fechar
               </button>
               <button
                 type="submit"
@@ -3308,6 +3454,7 @@ ${q.statement}`;
                 {savingEdit && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 Salvar Alterações
               </button>
+              </div>
             </div>
           </form>
         </div>

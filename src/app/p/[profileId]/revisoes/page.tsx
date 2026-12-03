@@ -427,7 +427,7 @@ ${q.statement}`;
             return (
               <div
                 key={rev.id}
-                className="card-surface rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm"
+                className="card-surface rounded-2xl p-4 flex flex-col justify-between gap-3 shadow-sm"
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap mb-1">
@@ -455,7 +455,7 @@ ${q.statement}`;
                   </Link>
                 </div>
 
-                <div className="flex items-center gap-2 flex-wrap shrink-0">
+                <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-theme/60">
                   <button
                     onClick={() => setHighlightsTopicId(rev.topic_id)}
                     className="px-3 py-1.5 rounded-xl subtle-surface text-xs font-medium inline-flex items-center gap-1"

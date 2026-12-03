@@ -263,15 +263,8 @@ export default function DicionarioPage() {
     let finalExample = example.trim();
 
     if (!finalMeaning) {
-      const data = await fetchGeminiMeaning(typedWord);
-      if (!data) return;
-      if (data.corrected_word) finalWord = data.corrected_word;
-      finalMeaning = data.meaning;
-      if (!finalExample && data.example) finalExample = data.example;
-    } else {
-      setDefiningAi(true);
-      finalWord = await spellCheckWordSilent(typedWord);
-      setDefiningAi(false);
+      notify(`Clique em "Definir com ${aiName}" ou digite o significado antes de salvar.`, 'error');
+      return;
     }
 
     const item: DictEntry = {
@@ -659,7 +652,7 @@ export default function DicionarioPage() {
                   rows={2}
                   value={meaning}
                   onChange={(e) => setMeaning(e.target.value)}
-                  placeholder="Digite o significado ou deixe em branco para o Gemini gerar curto e direto..."
+                  placeholder="Digite o significado ou clique no botão roxo acima para gerar com DeepSeek..."
                   className={inputClass}
                 />
               </div>
@@ -677,19 +670,11 @@ export default function DicionarioPage() {
               <div className="flex justify-end">
                 <button
                   type="submit"
-                  disabled={definingAi}
-                  className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-60"
+                  disabled={definingAi || !word.trim() || !meaning.trim()}
+                  className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
                 >
-                  {definingAi ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Plus className="w-4 h-4" />
-                  )}
-                  {definingAi
-                    ? 'Gerando significado...'
-                    : !meaning.trim() && word.trim()
-                    ? `Definir com ${aiName} e Salvar`
-                    : 'Salvar Palavra'}
+                  <Plus className="w-4 h-4" />
+                  Salvar Palavra
                 </button>
               </div>
             </form>

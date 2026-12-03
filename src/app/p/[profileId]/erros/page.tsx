@@ -525,18 +525,18 @@ export default function CadernoErrosPage() {
           <div className="ml-auto flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => {
-                const next: Record<string, boolean> = {};
-                visibleErrors.forEach((e) => (next[e.id] = true));
-                setCollapsedByCard(next);
-              }}
+              onClick={() => setCollapsedByCard({})}
               className="px-3 py-1.5 rounded-xl subtle-surface text-xs font-semibold text-muted-theme hover:text-[var(--text-main)]"
             >
               Recolher todas
             </button>
             <button
               type="button"
-              onClick={() => setCollapsedByCard({})}
+              onClick={() => {
+                const next: Record<string, boolean> = {};
+                visibleErrors.forEach((e) => (next[e.id] = false));
+                setCollapsedByCard(next);
+              }}
               className="px-3 py-1.5 rounded-xl subtle-surface text-xs font-semibold text-muted-theme hover:text-[var(--text-main)]"
             >
               Expandir todas
@@ -607,7 +607,7 @@ export default function CadernoErrosPage() {
             const submitted = !!submittedByCard[entry.id];
             const showPrevWrong = !!showPrevWrongByCard[entry.id];
             const showOriginalImg = !!showOriginalImgByCard[entry.id];
-            const isCollapsed = !!collapsedByCard[entry.id];
+            const isCollapsed = collapsedByCard[entry.id] !== false;
             const isDigitizing = aiJobs[`digitize_error:${entry.id}`]?.status === 'running';
             const isExplaining = aiJobs[`explain_error:${entry.id}`]?.status === 'running';
             const correctLetter = (entry.correct_answer || '').trim().toUpperCase();
@@ -621,7 +621,7 @@ export default function CadernoErrosPage() {
                 className={`card-surface rounded-2xl border border-theme transition ${
                   isCollapsed
                     ? 'p-4 flex flex-col justify-between gap-2.5 hover:border-teal-500/45'
-                    : 'md:col-span-2 lg:col-span-3 p-4 sm:p-5 space-y-3'
+                    : 'md:col-span-2 xl:col-span-3 2xl:col-span-4 p-4 sm:p-5 space-y-3'
                 }`}
               >
                 <div className={`flex items-center justify-between gap-2 ${isCollapsed ? '' : 'border-b border-theme/60 pb-3'}`}>
@@ -798,9 +798,9 @@ export default function CadernoErrosPage() {
                         onClick={() =>
                           setCollapsedByCard((prev) => ({ ...prev, [entry.id]: false }))
                         }
-                        className="px-3 py-1 rounded-xl subtle-surface border border-theme hover:border-teal-500/50 text-xs font-bold"
+                        className="px-3.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold transition shadow-sm"
                       >
-                        Refazer
+                        Resolver
                       </button>
                     </div>
                   </>

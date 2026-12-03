@@ -8,6 +8,9 @@ import {
   Play,
   Square,
   Pause,
+  ChevronDown,
+  ChevronRight,
+  Loader2,
   RotateCcw,
   GripVertical,
   ArrowUp,
@@ -169,13 +172,27 @@ export default function CicloPage() {
   const reviewModeKey = `sf_stopwatch_review_mode_${profile?.id || 'default'}`;
   const revTodayISO = todayISO();
   const pendingDueReviews = reviews.filter((r) => !r.completed && r.due_date <= revTodayISO);
-  const [selectedReviewPickId, setSelectedReviewPickId] = useState('');
   const [activeReviewMode, setActiveReviewMode] = useState<{
+    isGeneral?: boolean;
     reviewId?: string;
     subjectId: string;
     topicId?: string | null;
     label?: string;
   } | null>(null);
+
+  // Modal dedicado de Registrar Revisão (geral por padrão, com matéria/tópico opcionais escondidos)
+  const [showReviewModal, setShowReviewModal] = useState(false);
+  const [revFromStopwatch, setRevFromStopwatch] = useState(false);
+  const [revHours, setRevHours] = useState('0');
+  const [revMinutes, setRevMinutes] = useState('30');
+  const [revDate, setRevDate] = useState(() => todayISO());
+  const [revTotalQ, setRevTotalQ] = useState('0');
+  const [revCorrectQ, setRevCorrectQ] = useState('0');
+  const [revNote, setRevNote] = useState('');
+  const [revShowScope, setRevShowScope] = useState(false);
+  const [revSubjectId, setRevSubjectId] = useState('');
+  const [revTopicId, setRevTopicId] = useState('');
+  const [savingRev, setSavingRev] = useState(false);
 
   useEffect(() => {
     try {
@@ -200,23 +217,101 @@ export default function CicloPage() {
     }
   }
 
-  function startReviewStopwatch(subjectId: string, topicId?: string | null, reviewId?: string, label?: string) {
-    if (!subjectId) return;
-    const payload = { reviewId, subjectId, topicId: topicId || null, label };
+  function startGeneralReviewStopwatch() {
+    const anchorSubId = subjects[0]?.id;
+    if (!anchorSubId) {
+      notify('Adicione pelo menos uma matéria no Edital primeiro.', 'error');
+      return;
+    }
+    const payload = {
+      isGeneral: true,
+      subjectId: anchorSubId,
+      topicId: null,
+      label: 'Revisão Geral',
+    };
     setActiveReviewMode(payload);
     try {
       localStorage.setItem(reviewModeKey, JSON.stringify(payload));
     } catch {
       // ignore
     }
-    setModalMethod('Revisão / Grifos');
-    startStopwatch(subjectId, topicId || null);
-    notify(
-      label
-        ? `Cronômetro de revisão iniciado: ${label}!`
-        : 'Cronômetro de revisão iniciado! Ao finalizar, o tempo entra nas suas estatísticas.',
-      'success'
-    );
+    startStopwatch(anchorSubId, null);
+    notify('Cronômetro de Revisão Geral iniciado! Ao terminar, clique em Finalizar & Salvar.', 'success');
+  }
+
+  function openReviewRegisterModal(fromStopwatch = false) {
+    setRevFromStopwatch(fromStopwatch);
+    if (fromStopwatch && stopwatch.elapsedSeconds > 0) {
+      const h = Math.floor(stopwatch.elapsedSeconds / 3600);
+      const m = Math.max(1, Math.floor((stopwatch.elapsedSeconds % 3600) / 60));
+      setRevHours(String(h));
+      setRevMinutes(String(m));
+    } else {
+      setRevHours('0');
+      setRevMinutes('30');
+    }
+    setRevDate(todayISO());
+    setRevTotalQ('0');
+    setRevCorrectQ('0');
+    setRevNote(fromStopwatch && stopwatch.quickNote ? stopwatch.quickNote : '');
+    if (fromStopwatch && activeReviewMode && !activeReviewMode.isGeneral && activeReviewMode.subjectId) {
+      setRevSubjectId(activeReviewMode.subjectId);
+      setRevTopicId(activeReviewMode.topicId || '');
+      setRevShowScope(true);
+    } else {
+      setRevSubjectId('');
+      setRevTopicId('');
+      setRevShowScope(false);
+    }
+    setShowReviewModal(true);
+  }
+
+  async function handleSaveReviewSession(e: React.FormEvent) {
+    e.preventDefault();
+    const fallbackSubId = subjects[0]?.id;
+    const chosenSubId = revSubjectId || fallbackSubId;
+    if (!chosenSubId) {
+      notify('Cadastre ao menos uma matéria no Edital para salvar estatísticas.', 'error');
+      return;
+    }
+    const secs = (Number(revHours) || 0) * 3600 + (Number(revMinutes) || 0) * 60;
+    const totalQ = Math.max(0, Number(revTotalQ) || 0);
+    const correctQ = Math.min(totalQ, Math.max(0, Number(revCorrectQ) || 0));
+    if (secs <= 0 && totalQ <= 0) {
+      notify('Informe o tempo da revisão ou a quantidade de questões feitas.', 'error');
+      return;
+    }
+    setSavingRev(true);
+    try {
+      const isGeneral = !revSubjectId;
+      await addStudyLog({
+        subject_id: chosenSubId,
+        topic_id: revSubjectId && revTopicId ? revTopicId : null,
+        duration_seconds: secs,
+        study_date: revDate || todayISO(),
+        period: new Date().getHours() < 12 ? 'Manhã' : new Date().getHours() < 18 ? 'Tarde' : 'Noite',
+        method: 'Revisão / Grifos',
+        questions_total: totalQ,
+        questions_correct: correctQ,
+        stop_point: revNote.trim() || (isGeneral ? 'Revisão Geral' : 'Revisão'),
+        notes: isGeneral ? 'Revisão Geral' : '',
+      });
+      if (revFromStopwatch && activeReviewMode?.reviewId) {
+        try {
+          await completeReview(activeReviewMode.reviewId);
+        } catch {
+          // ignore
+        }
+      }
+      if (revFromStopwatch) {
+        clearReviewModeFlag();
+        resetStopwatch();
+      }
+      setShowReviewModal(false);
+      notify('Revisão registrada nas estatísticas de horas e desempenho!', 'success');
+    } finally {
+      setSavingRev(false);
+    }
   }
 
   function openRegisterModal(prefillSubjectId?: string, useStopwatch = false) {
@@ -480,8 +575,10 @@ export default function CicloPage() {
                 )}
               </div>
               <p className="text-lg font-extrabold mt-0.5">
-                {subjects.find((s) => s.id === stopwatch.subjectId)?.name ||
-                  'Nenhuma matéria selecionada'}
+                {activeReviewMode?.isGeneral && stopwatch.subjectId === activeReviewMode.subjectId
+                  ? 'Revisão Geral'
+                  : subjects.find((s) => s.id === stopwatch.subjectId)?.name ||
+                    'Nenhuma matéria selecionada'}
               </p>
             </div>
             <div className="text-4xl sm:text-5xl font-mono font-extrabold tracking-wider text-teal-600">
@@ -519,7 +616,13 @@ export default function CicloPage() {
                     Parar
                   </button>
                   <button
-                    onClick={() => openRegisterModal(stopwatch.subjectId!, true)}
+                    onClick={() => {
+                      if (activeReviewMode && stopwatch.subjectId === activeReviewMode.subjectId) {
+                        openReviewRegisterModal(true);
+                      } else {
+                        openRegisterModal(stopwatch.subjectId!, true);
+                      }
+                    }}
                     className="px-5 py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold inline-flex items-center gap-2 shadow-sm"
                   >
                     <Save className="w-4 h-4" />
@@ -544,70 +647,32 @@ export default function CicloPage() {
               </p>
             )}
 
-            {/* Atalho: Começar Revisão Cronometrada (entra nas estatísticas de horas) */}
+            {/* Atalho: Revisão Geral (Cronômetro ou Registro Manual) */}
             <div className="rounded-2xl border border-amber-500/25 bg-amber-500/5 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-bold text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
                   <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                  Revisão Cronometrada (conta nas horas estudadas)
+                  Revisão Geral (conta nas horas estudadas)
                 </p>
                 <p className="text-[11px] text-muted-theme mt-0.5">
                   {pendingDueReviews.length > 0
-                    ? `${pendingDueReviews.length} revisão(ões) pendente(s) para hoje — escolha e comece o cronômetro.`
-                    : 'Escolha qualquer matéria para cronometrar sua revisão e salvar no histórico.'}
+                    ? `${pendingDueReviews.length} revisão(ões) pendente(s) para hoje — inicie o cronômetro ou registre manualmente.`
+                    : 'Inicie o cronômetro para revisar no geral ou registre uma revisão feita sem cronômetro.'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <select
-                  value={selectedReviewPickId}
-                  onChange={(e) => setSelectedReviewPickId(e.target.value)}
-                  className="rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-semibold max-w-[230px]"
-                >
-                  {pendingDueReviews.length > 0 ? (
-                    <>
-                      {pendingDueReviews.map((r) => {
-                        const sb = subjects.find((s) => s.id === r.subject_id);
-                        const tp = topics.find((t) => t.id === r.topic_id);
-                        return (
-                          <option key={r.id} value={`rev:${r.id}`}>
-                            D+{r.interval_days} · {tp?.title || sb?.name || 'Revisão'}
-                          </option>
-                        );
-                      })}
-                      <option disabled>──────────</option>
-                    </>
-                  ) : null}
-                  {subjects.map((s) => (
-                    <option key={s.id} value={`sub:${s.id}`}>
-                      Revisar: {s.name}
-                    </option>
-                  ))}
-                </select>
                 <button
                   type="button"
-                  onClick={() => {
-                    const pick =
-                      selectedReviewPickId ||
-                      (pendingDueReviews[0] ? `rev:${pendingDueReviews[0].id}` : subjects[0] ? `sub:${subjects[0].id}` : '');
-                    if (!pick) return;
-                    if (pick.startsWith('rev:')) {
-                      const revId = pick.slice(4);
-                      const revObj = pendingDueReviews.find((r) => r.id === revId);
-                      if (revObj) {
-                        const tp = topics.find((t) => t.id === revObj.topic_id);
-                        startReviewStopwatch(
-                          revObj.subject_id,
-                          revObj.topic_id,
-                          revObj.id,
-                          tp?.title || `Revisão D+${revObj.interval_days}`
-                        );
-                      }
-                    } else if (pick.startsWith('sub:')) {
-                      const subId = pick.slice(4);
-                      const sb = subjects.find((s) => s.id === subId);
-                      startReviewStopwatch(subId, null, undefined, sb?.name);
-                    }
-                  }}
+                  onClick={() => openReviewRegisterModal(false)}
+                  disabled={subjects.length === 0}
+                  className="px-3.5 py-2 rounded-xl subtle-surface border border-amber-500/40 hover:border-amber-500 text-amber-700 dark:text-amber-300 text-xs font-bold inline-flex items-center gap-1.5 transition disabled:opacity-50"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Registrar Revisão
+                </button>
+                <button
+                  type="button"
+                  onClick={startGeneralReviewStopwatch}
                   disabled={subjects.length === 0}
                   className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm"
                 >
@@ -1283,6 +1348,204 @@ export default function CicloPage() {
               </div>
             </form>
           </div>
+        </div>
+      )}
+
+      {/* Modal: Registrar Revisão (Geral por padrão + Matéria/Tópico opcionais escondidos) */}
+      {showReviewModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setShowReviewModal(false)}
+        >
+          <form
+            onSubmit={(e) => void handleSaveReviewSession(e)}
+            onClick={(e) => e.stopPropagation()}
+            className="card-surface rounded-3xl p-6 max-w-md w-full space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+                  <RotateCcw className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-base leading-tight">Registrar Revisão</h3>
+                  <p className="text-[11px] text-muted-theme">
+                    {revFromStopwatch ? 'Tempo puxado do cronômetro' : 'Registro manual · entra nas estatísticas'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowReviewModal(false)}
+                className="p-1.5 rounded-xl subtle-surface text-muted-theme hover:opacity-80"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-bold text-muted-theme mb-1">Horas</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={24}
+                  value={revHours}
+                  onChange={(e) => setRevHours(e.target.value)}
+                  className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-muted-theme mb-1">Minutos</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={59}
+                  value={revMinutes}
+                  onChange={(e) => setRevMinutes(e.target.value)}
+                  className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-muted-theme mb-1">Data</label>
+                <input
+                  type="date"
+                  value={revDate}
+                  onChange={(e) => setRevDate(e.target.value)}
+                  className="w-full rounded-xl subtle-surface border border-theme px-2.5 py-2 text-xs font-semibold"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-bold text-muted-theme mb-1">
+                  Questões feitas (opc.)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={revTotalQ}
+                  onChange={(e) => setRevTotalQ(e.target.value)}
+                  className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-muted-theme mb-1">
+                  Acertos (opc.)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={Number(revTotalQ) || 0}
+                  value={revCorrectQ}
+                  onChange={(e) => setRevCorrectQ(e.target.value)}
+                  className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-bold"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-muted-theme mb-1">
+                Observação (opcional)
+              </label>
+              <input
+                type="text"
+                value={revNote}
+                onChange={(e) => setRevNote(e.target.value)}
+                placeholder="Ex: Revisão D+1/D+7, Flashcards, Caderno de Erros..."
+                className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs"
+              />
+            </div>
+
+            {/* Opção recolhida por padrão: vincular por matéria e opcionalmente tópico */}
+            <div className="rounded-2xl border border-theme subtle-surface p-3 space-y-2.5">
+              <button
+                type="button"
+                onClick={() => setRevShowScope((v) => !v)}
+                className="w-full flex items-center justify-between text-left text-xs font-bold text-muted-theme hover:text-[var(--text-main)]"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  {revShowScope ? (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  )}
+                  Vincular a matéria / tópico (opcional)
+                </span>
+                <span className="text-[10px] font-semibold">
+                  {revSubjectId
+                    ? subjects.find((s) => s.id === revSubjectId)?.name || 'Específica'
+                    : 'Geral'}
+                </span>
+              </button>
+
+              {revShowScope && (
+                <div className="space-y-2 pt-1">
+                  <div>
+                    <label className="block text-[11px] font-bold text-muted-theme mb-1">
+                      Matéria (deixe em branco para Geral)
+                    </label>
+                    <select
+                      value={revSubjectId}
+                      onChange={(e) => {
+                        setRevSubjectId(e.target.value);
+                        setRevTopicId('');
+                      }}
+                      className="w-full rounded-xl card-surface border border-theme px-3 py-2 text-xs font-semibold"
+                    >
+                      <option value="">Revisão Geral (sem matéria específica)</option>
+                      {subjects.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {revSubjectId && (
+                    <div>
+                      <label className="block text-[11px] font-bold text-muted-theme mb-1">
+                        Tópico (opcional)
+                      </label>
+                      <select
+                        value={revTopicId}
+                        onChange={(e) => setRevTopicId(e.target.value)}
+                        className="w-full rounded-xl card-surface border border-theme px-3 py-2 text-xs font-semibold"
+                      >
+                        <option value="">Sem tópico específico</option>
+                        {topics
+                          .filter((t) => t.subject_id === revSubjectId)
+                          .map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.title}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-theme">
+              <button
+                type="button"
+                onClick={() => setShowReviewModal(false)}
+                className="px-4 py-2 rounded-xl subtle-surface text-xs font-bold"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={savingRev}
+                className="px-5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm"
+              >
+                {savingRev && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Salvar Revisão
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>
