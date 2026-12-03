@@ -821,7 +821,10 @@ export default function QuestoesPage() {
       : undefined;
 
   const getTopicFamilyIds = (subjectId: string, topicId: string): Set<string> => {
-    const subTopics = topics.filter((t) => t.subject_id === subjectId);
+    const subTopics = topics
+      .filter((t) => t.subject_id === subjectId)
+      .slice()
+      .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
     const groups: { parentId: string; childIds: string[] }[] = [];
     for (const tp of subTopics) {
       if (/^\s*↳/.test(tp.title) && groups.length > 0) {
@@ -854,24 +857,33 @@ export default function QuestoesPage() {
     (q.already_done ? { hit: true, answeredAt: q.created_at || '', alreadyDone: true as const } : null) ||
     (q.id.startsWith('err-') ? { hit: false, answeredAt: q.created_at || '' } : null);
 
-  const visibleScopeQuestions = scopeQuestions
+  const filteredScopeByTopicAndSearch = scopeQuestions.filter((q) => {
+    if (scopeTopicFilter) {
+      if (scopeTopicFilter === 'NONE') {
+        if (q.topic_id) return false;
+      } else {
+        const allowedIds = getTopicFamilyIds(q.subject_id, scopeTopicFilter);
+        if (!q.topic_id || !allowedIds.has(q.topic_id)) return false;
+      }
+    }
+    const sq = scopeSearch.trim().toLowerCase();
+    if (sq) {
+      const hay = `${q.statement} ${q.header || ''} ${q.explanation || ''}`.toLowerCase();
+      if (!hay.includes(sq)) return false;
+    }
+    return true;
+  });
+
+  const scopeFilteredSolvedCount = filteredScopeByTopicAndSearch.filter((q) =>
+    Boolean(getSolvedInfo(q))
+  ).length;
+  const scopeFilteredTotalCount = filteredScopeByTopicAndSearch.length;
+
+  const visibleScopeQuestions = filteredScopeByTopicAndSearch
     .filter((q) => {
       const sInfo = getSolvedInfo(q);
       if (solvedFilter === 'unsolved' && sInfo) return false;
       if (solvedFilter === 'solved' && !sInfo) return false;
-      if (scopeTopicFilter) {
-        if (scopeTopicFilter === 'NONE') {
-          if (q.topic_id) return false;
-        } else {
-          const allowedIds = getTopicFamilyIds(q.subject_id, scopeTopicFilter);
-          if (!q.topic_id || !allowedIds.has(q.topic_id)) return false;
-        }
-      }
-      const sq = scopeSearch.trim().toLowerCase();
-      if (sq) {
-        const hay = `${q.statement} ${q.header || ''} ${q.explanation || ''}`.toLowerCase();
-        if (!hay.includes(sq)) return false;
-      }
       return true;
     })
     .sort((a, b) => {
@@ -879,7 +891,6 @@ export default function QuestoesPage() {
       const bSolved = getSolvedInfo(b) ? 1 : 0;
       return aSolved - bSolved;
     });
-  const scopeSolvedCount = scopeQuestions.filter((q) => Boolean(getSolvedInfo(q))).length;
 
   const effectiveSubjectId = targetSubjectId || subjects[0]?.id || '';
   const effectiveSubject = subjects.find((s) => s.id === effectiveSubjectId);
@@ -2762,9 +2773,9 @@ ${q.statement}`;
                 <div className="flex items-center gap-1 flex-wrap">
                   {(
                     [
-                      { id: 'unsolved', label: `Não resolvidas (${scopeQuestions.length - scopeSolvedCount})` },
-                      { id: 'solved', label: `Já resolvidas (${scopeSolvedCount})` },
-                      { id: 'all', label: `Todas (${scopeQuestions.length})` },
+                      { id: 'unsolved', label: `Não resolvidas (${scopeFilteredTotalCount - scopeFilteredSolvedCount})` },
+                      { id: 'solved', label: `Já resolvidas (${scopeFilteredSolvedCount})` },
+                      { id: 'all', label: `Todas (${scopeFilteredTotalCount})` },
                     ] as const
                   ).map((f) => (
                     <button
@@ -2782,6 +2793,38 @@ ${q.statement}`;
                   ))}
                 </div>
               </div>
+              {visibleScopeQuestions.length === 0 ? (
+                <div className="card-surface rounded-2xl p-8 text-center space-y-2.5">
+                  <p className="text-xs font-semibold text-muted-theme">
+                    {solvedFilter === 'unsolved' && scopeFilteredSolvedCount > 0
+                      ? `Nenhuma questão não resolvida neste filtro (${scopeFilteredSolvedCount} já resolvida(s)).`
+                      : 'Nenhuma questão encontrada com os filtros atuais.'}
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {solvedFilter === 'unsolved' && scopeFilteredSolvedCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSolvedFilter('all')}
+                        className="px-3.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold"
+                      >
+                        Mostrar todas ({scopeFilteredTotalCount})
+                      </button>
+                    )}
+                    {(scopeTopicFilter || scopeSearch) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setScopeTopicFilter('');
+                          setScopeSearch('');
+                        }}
+                        className="px-3.5 py-1.5 rounded-xl subtle-surface border border-theme text-xs font-bold"
+                      >
+                        Limpar filtro de tópico/busca
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2.5">
                 {visibleScopeQuestions.map((q, i) => {
                   const qSub = subjects.find((s) => s.id === q.subject_id);
@@ -2921,6 +2964,7 @@ ${q.statement}`;
                   );
                 })}
               </div>
+              )}
             </div>
           )}
         </div>
