@@ -470,27 +470,30 @@ export default function AgendaPage() {
     const map: Record<string, typeof studyLogs> = {};
     for (const log of studyLogs) {
       if (!log.subject_id || !log.study_date) continue;
-      // Só marca bloco do cronograma como concluído quando há sessão real de estudo registrada no Ciclo
-      // (nunca por fazer questões avulsas, quizzes, simulados ou revisões rápidas!)
-      const mLower = (log.method || '').toLowerCase();
-      if (
-        mLower.includes('quiz') ||
-        mLower.includes('questões') ||
-        mLower.includes('questoes') ||
-        mLower.includes('revisão') ||
-        mLower.includes('revisao') ||
-        mLower.includes('simulado') ||
-        log.notes === 'Revisão Geral' ||
-        (log.duration_seconds || 0) < 300
-      ) {
-        continue;
+      // Em dias passados (< today), mantém TODOS os estudos registrados visíveis na Agenda.
+      // Para hoje/futuro (>= today), só marca o bloco agendado como concluído quando há sessão real de estudo no Ciclo
+      // (nunca por fazer questões avulsas, quizzes, simulados ou revisões rápidas!).
+      if (log.study_date >= today) {
+        const mLower = (log.method || '').toLowerCase();
+        if (
+          mLower.includes('quiz') ||
+          mLower.includes('questões') ||
+          mLower.includes('questoes') ||
+          mLower.includes('revisão') ||
+          mLower.includes('revisao') ||
+          mLower.includes('simulado') ||
+          log.notes === 'Revisão Geral' ||
+          (log.duration_seconds || 0) < 300
+        ) {
+          continue;
+        }
       }
       const key = `${log.study_date}__${log.subject_id}`;
       if (!map[key]) map[key] = [];
       map[key].push(log);
     }
     return map;
-  }, [studyLogs]);
+  }, [studyLogs, today]);
 
   // Gera blocos SOMENTE se existir um cronograma ativo!
   // Sincroniza automaticamente com o Ciclo de Estudos (quem estudou no Ciclo já aparece como concluído na Agenda!)
@@ -2039,8 +2042,7 @@ export default function AgendaPage() {
                                 className="w-full text-left px-2 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/15 text-[10px] font-bold text-amber-800 dark:text-amber-300 flex items-center justify-between gap-1"
                               >
                                 <span className="truncate">
-                                  Revisões{revMin > 0 ? ` (${revMin}m)` : ''}
-                                  {dayRevs.length > 0 ? ` · ${dayRevs.length}` : ''}
+                                  Revisões{dayRevs.length > 0 ? ` · ${dayRevs.length}` : ''}
                                 </span>
                                 <span>{isRevOpen ? '▲' : '▼'}</span>
                               </button>
@@ -2057,7 +2059,7 @@ export default function AgendaPage() {
                                     })
                                   ) : (
                                     <p className="text-muted-theme">
-                                      Reserva diária de {revMin} min para revisões/flashcards.
+                                      Lembrete diário de revisões e flashcards.
                                     </p>
                                   )}
                                   <Link

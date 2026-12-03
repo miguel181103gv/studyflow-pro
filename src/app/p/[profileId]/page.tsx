@@ -66,7 +66,9 @@ export default function DashboardPage() {
   const [showConsistency, setShowConsistency] = useState(false);
   const [showAllPlanReviews, setShowAllPlanReviews] = useState(false);
   const [chartSubjectFilter, setChartSubjectFilter] = useState('');
-  const [chartDaysFilter, setChartDaysFilter] = useState<number | 'ALL'>(7);
+  const [chartDaysFilter, setChartDaysFilter] = useState<number | 'ALL' | 'CUSTOM'>(7);
+  const [chartCustomStart, setChartCustomStart] = useState(() => addDaysISO(todayISO(), -6));
+  const [chartCustomEnd, setChartCustomEnd] = useState(() => todayISO());
   const [selectedDayISO, setSelectedDayISO] = useState<string | null>(null);
   const [agendaItems, setAgendaItems] = useState<
     { id: string; date: string; text: string; done: boolean; kind?: string }[]
@@ -387,6 +389,53 @@ export default function DashboardPage() {
   );
 
   const chartData = (() => {
+    if (chartDaysFilter === 'CUSTOM') {
+      const s = chartCustomStart <= chartCustomEnd ? chartCustomStart : chartCustomEnd;
+      const e = chartCustomStart <= chartCustomEnd ? chartCustomEnd : chartCustomStart;
+      const days: string[] = [];
+      let cur = s;
+      for (let guard = 0; guard < 180 && cur <= e; guard++) {
+        days.push(cur);
+        cur = addDaysISO(cur, 1);
+      }
+      if (days.length > 31) {
+        const months = Array.from(new Set(days.map((d) => d.slice(0, 7)))).sort();
+        return months.map((ym) => {
+          const monthLogs = subjectFilteredLogs.filter(
+            (l) => l.study_date >= s && l.study_date <= e && l.study_date.startsWith(ym)
+          );
+          const qTotal = monthLogs.reduce((a, b) => a + b.questions_total, 0);
+          const qCorrect = monthLogs.reduce((a, b) => a + b.questions_correct, 0);
+          const secs = monthLogs.reduce((a, b) => a + b.duration_seconds, 0);
+          const [y, m] = ym.split('-');
+          return {
+            iso: ym,
+            day: `${m}/${y.slice(2)}`,
+            fullLabel: `Mês ${m}/${y}`,
+            Acertos: qCorrect,
+            Erros: Math.max(0, qTotal - qCorrect),
+            total: qTotal,
+            secs,
+          };
+        });
+      }
+      return days.map((iso) => {
+        const dayLogs = subjectFilteredLogs.filter((l) => l.study_date === iso);
+        const qTotal = dayLogs.reduce((a, b) => a + b.questions_total, 0);
+        const qCorrect = dayLogs.reduce((a, b) => a + b.questions_correct, 0);
+        const secs = dayLogs.reduce((a, b) => a + b.duration_seconds, 0);
+        return {
+          iso,
+          day: formatDateBR(iso).slice(0, 5),
+          fullLabel: `Dia ${formatDateBR(iso)}`,
+          Acertos: qCorrect,
+          Erros: Math.max(0, qTotal - qCorrect),
+          total: qTotal,
+          secs,
+        };
+      });
+    }
+
     if (chartDaysFilter === 'ALL') {
       const dateSet = Array.from(
         new Set(
@@ -507,9 +556,11 @@ export default function DashboardPage() {
         label:
           chartDaysFilter === 'ALL'
             ? 'Todo o período'
-            : chartDaysFilter === 1
-              ? 'Hoje'
-              : `Últimos ${chartDaysFilter} dias`,
+            : chartDaysFilter === 'CUSTOM'
+              ? `${formatDateBR(chartCustomStart)} a ${formatDateBR(chartCustomEnd)}`
+              : chartDaysFilter === 1
+                ? 'Hoje'
+                : `Últimos ${chartDaysFilter} dias`,
       };
   const summaryAccuracy =
     summaryStats.total > 0 ? calcAccuracy(summaryStats.correct, summaryStats.total) : 0;
@@ -1220,9 +1271,11 @@ export default function DashboardPage() {
               <h2 className="font-bold text-base">
                 {chartDaysFilter === 'ALL'
                   ? 'Desempenho Geral'
-                  : chartDaysFilter === 1
-                    ? 'Desempenho Hoje'
-                    : `Desempenho nos Últimos ${chartDaysFilter} Dias`}
+                  : chartDaysFilter === 'CUSTOM'
+                    ? `Desempenho (${formatDateBR(chartCustomStart).slice(0, 5)} – ${formatDateBR(chartCustomEnd).slice(0, 5)})`
+                    : chartDaysFilter === 1
+                      ? 'Desempenho Hoje'
+                      : `Desempenho nos Últimos ${chartDaysFilter} Dias`}
               </h2>
               <div className="flex items-center gap-4 text-xs text-muted-theme mt-1">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-teal-700 dark:text-teal-300">
@@ -1239,7 +1292,9 @@ export default function DashboardPage() {
                 value={chartDaysFilter}
                 onChange={(e) => {
                   const val = e.target.value;
-                  setChartDaysFilter(val === 'ALL' ? 'ALL' : Number(val));
+                  setChartDaysFilter(
+                    val === 'ALL' ? 'ALL' : val === 'CUSTOM' ? 'CUSTOM' : Number(val)
+                  );
                   setSelectedDayISO(null);
                 }}
                 className="rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-semibold"
@@ -1249,7 +1304,31 @@ export default function DashboardPage() {
                 <option value={15}>Últimos 15 dias</option>
                 <option value={30}>Últimos 30 dias</option>
                 <option value="ALL">Todo o período</option>
+                <option value="CUSTOM">Intervalo de datas</option>
               </select>
+              {chartDaysFilter === 'CUSTOM' && (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="date"
+                    value={chartCustomStart}
+                    onChange={(e) => {
+                      setChartCustomStart(e.target.value);
+                      setSelectedDayISO(null);
+                    }}
+                    className="rounded-xl subtle-surface border border-theme px-2.5 py-1.5 text-xs font-semibold"
+                  />
+                  <span className="text-[11px] text-muted-theme font-bold">até</span>
+                  <input
+                    type="date"
+                    value={chartCustomEnd}
+                    onChange={(e) => {
+                      setChartCustomEnd(e.target.value);
+                      setSelectedDayISO(null);
+                    }}
+                    className="rounded-xl subtle-surface border border-theme px-2.5 py-1.5 text-xs font-semibold"
+                  />
+                </div>
+              )}
               <select
                 value={chartSubjectFilter}
                 onChange={(e) => {
