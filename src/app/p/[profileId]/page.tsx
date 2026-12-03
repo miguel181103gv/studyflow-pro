@@ -706,7 +706,7 @@ export default function DashboardPage() {
       )}
 
       {/* 2. AÇÃO DE ESTUDO PARA AGORA (NO CENTRO, SEM CONCORRÊNCIA) */}
-      <div className="rounded-3xl bg-gradient-to-r from-teal-700 to-emerald-700 text-white p-6 shadow-lg">
+      <div className="rounded-3xl bg-gradient-to-r from-teal-700 to-emerald-700 text-white p-4 sm:p-5 shadow-lg">
         {activeStudySubject ? (
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
             <div className="space-y-1.5">
@@ -796,7 +796,9 @@ export default function DashboardPage() {
         )}
       </div>
 
-      {/* 3. PROGRESSO DO EDITAL + SEU PLANO DE HOJE (LINHA DO TEMPO EDITORIAL) */}
+      {/* 3. PAINEL CENTRAL COMPACTO: PLANO DE HOJE (ESQUERDA) + ESTATÍSTICAS & DESEMPENHO (DIREITA) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        <div className="xl:col-span-4 space-y-4">
       {(() => {
         const totalTopicsAll = topics.length;
         const studiedTopicsAll = topics.filter((t) => t.studied).length;
@@ -834,157 +836,142 @@ export default function DashboardPage() {
             : `${totalPlanMinutes} min`;
 
         return (
-          <div className="space-y-4">
-            {/* Faixa Editorial de Progresso do Edital */}
-            <div className="card-surface rounded-3xl p-5 sm:p-6 space-y-4">
-              <div className="space-y-2">
-                <p className="text-xs font-bold text-muted-theme">
-                  Edital — {profile?.name || 'Seu Plano'}
-                </p>
-                <div className="flex items-end justify-between gap-3 flex-wrap">
-                  <span className="text-4xl font-extrabold tracking-tight leading-none">
-                    {editalPct}%
-                  </span>
-                  <span className="text-xs font-semibold text-muted-theme">
-                    {studiedTopicsAll} de {totalTopicsAll} tópicos vistos
+          <>
+            {/* Faixa Compacta de Progresso do Edital */}
+            <div className="card-surface rounded-2xl p-4 space-y-3">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-bold text-muted-theme truncate">
+                    Edital — {profile?.name || 'Seu Plano'}
+                  </p>
+                  <span className="text-[11px] font-semibold text-muted-theme shrink-0">
+                    {studiedTopicsAll}/{totalTopicsAll} tópicos
                   </span>
                 </div>
-                <div className="h-2.5 w-full rounded-full subtle-surface overflow-hidden flex">
-                  <div
-                    className="h-full bg-teal-600 transition-all"
-                    style={{ width: `${dominioPct}%` }}
-                    title={`Domínio: ${dominioPct}%`}
-                  />
-                  <div
-                    className="h-full bg-teal-400/50 transition-all"
-                    style={{ width: `${Math.max(0, editalPct - dominioPct)}%` }}
-                    title={`Vistos: ${editalPct}%`}
-                  />
+                <div className="flex items-baseline gap-2">
+                  <span className="text-2xl font-extrabold tracking-tight leading-none">
+                    {editalPct}%
+                  </span>
+                  <div className="h-2 flex-1 rounded-full subtle-surface overflow-hidden flex">
+                    <div
+                      className="h-full bg-teal-600 transition-all"
+                      style={{ width: `${dominioPct}%` }}
+                      title={`Domínio: ${dominioPct}%`}
+                    />
+                    <div
+                      className="h-full bg-teal-400/50 transition-all"
+                      style={{ width: `${Math.max(0, editalPct - dominioPct)}%` }}
+                      title={`Vistos: ${editalPct}%`}
+                    />
+                  </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-theme/70">
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-xl subtle-surface flex items-center justify-center text-muted-theme shrink-0">
-                    <Clock className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <p className="text-base font-extrabold leading-tight">
-                      {formatDurationHM(allSecs)}
-                    </p>
-                    <p className="text-[11px] text-muted-theme">de estudo registrado</p>
-                  </div>
+              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-theme/70 text-center">
+                <div>
+                  <p className="text-xs font-extrabold leading-tight">
+                    {formatDurationHM(allSecs)}
+                  </p>
+                  <p className="text-[10px] text-muted-theme">estudo</p>
                 </div>
-                <div className="flex items-center gap-3 sm:border-l sm:border-theme/70 sm:pl-4">
-                  <div className="w-9 h-9 rounded-xl subtle-surface flex items-center justify-center text-muted-theme shrink-0">
-                    <Target className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <p className="text-base font-extrabold leading-tight">
-                      {allAcc !== null ? `${allAcc}%` : '—'}
-                    </p>
-                    <p className="text-[11px] text-muted-theme">
-                      {allAcc !== null ? `de acertos (${allC}/${allQ} q)` : 'de acertos: registre questões'}
-                    </p>
-                  </div>
+                <div className="border-x border-theme/70 px-1">
+                  <p className="text-xs font-extrabold leading-tight">
+                    {allAcc !== null ? `${allAcc}%` : '—'}
+                  </p>
+                  <p className="text-[10px] text-muted-theme">acertos</p>
                 </div>
-                <div className="flex items-center gap-3 sm:border-l sm:border-theme/70 sm:pl-4">
-                  <div className="w-9 h-9 rounded-xl subtle-surface flex items-center justify-center text-muted-theme shrink-0">
-                    <Layers className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <p className="text-base font-extrabold leading-tight">{dominioPct}%</p>
-                    <p className="text-[11px] text-muted-theme">de domínio (≥ {targetAcc}%)</p>
-                  </div>
+                <div>
+                  <p className="text-xs font-extrabold leading-tight">{dominioPct}%</p>
+                  <p className="text-[10px] text-muted-theme">domínio</p>
                 </div>
               </div>
             </div>
 
-            {/* Cartão "Seu plano de hoje" (Linha do Tempo) */}
-            <div className="card-surface rounded-3xl p-5 sm:p-6 space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-lg font-extrabold tracking-tight">Seu plano de hoje</h2>
-                <span className="text-xs font-semibold text-muted-theme">
-                  {completedPlanActivities} de {totalPlanActivities} atividades
+            {/* Cartão Compacto "Seu plano de hoje" */}
+            <div className="card-surface rounded-2xl p-4 space-y-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-base font-extrabold tracking-tight">Seu plano de hoje</h2>
+                <span className="text-[11px] font-semibold text-muted-theme shrink-0">
+                  {completedPlanActivities}/{totalPlanActivities}
                   {totalPlanMinutes > 0 ? ` · ${planTimeLabel}` : ''}
                 </span>
               </div>
 
               {totalPlanActivities === 0 ? (
-                <p className="text-xs text-muted-theme py-2">
-                  Nenhuma pendência ou bloco agendado para hoje — aproveite para adiantar uma matéria na Agenda ou seguir seu Ciclo!
+                <p className="text-xs text-muted-theme py-1">
+                  Nenhuma pendência ou bloco agendado para hoje — aproveite para adiantar na Agenda ou seguir o Ciclo!
                 </p>
               ) : (
-                <div className="relative pl-6 space-y-4 before:content-[''] before:absolute before:left-[9px] before:top-2 before:bottom-2 before:w-px before:bg-[var(--border-main)]">
+                <div className="relative pl-5 space-y-2.5 before:content-[''] before:absolute before:left-[7px] before:top-1.5 before:bottom-1.5 before:w-px before:bg-[var(--border-main)]">
                   {/* Revisões do dia / atrasadas */}
                   {visibleReviews.map((r) => {
                     const tp = topics.find((t) => t.id === r.topic_id);
                     const sb = subjects.find((s) => s.id === r.subject_id);
                     const isOverdue = r.due_date < today;
                     return (
-                      <div key={r.id} className="relative flex items-start justify-between gap-3">
+                      <div key={r.id} className="relative flex items-start justify-between gap-2">
                         <button
                           type="button"
                           onClick={() => completeReview(r.id)}
                           title="Marcar revisão como concluída"
-                          className={`absolute -left-6 top-0.5 w-5 h-5 rounded-full border-2 bg-[var(--bg-card)] flex items-center justify-center transition hover:border-teal-500 ${
+                          className={`absolute -left-5 top-0.5 w-4 h-4 rounded-full border-2 bg-[var(--bg-card)] flex items-center justify-center transition hover:border-teal-500 ${
                             isOverdue ? 'border-rose-400' : 'border-slate-300 dark:border-slate-600'
                           }`}
                         />
                         <div className="min-w-0">
                           <Link
                             href={`/p/${profile?.id}/questoes?subject=${encodeURIComponent(r.subject_id)}&topic=${encodeURIComponent(r.topic_id)}`}
-                            className="text-sm font-bold hover:text-teal-500 hover:underline transition block truncate"
+                            className="text-xs font-bold hover:text-teal-500 hover:underline transition block truncate"
                           >
                             Revisão D+{r.interval_days}
                           </Link>
-                          <p className="text-xs text-muted-theme truncate">
+                          <p className="text-[11px] text-muted-theme truncate">
                             {tp?.title || 'Tópico'} {sb ? `· ${sb.name}` : ''}
                           </p>
                         </div>
                         <span
-                          className={`text-[11px] font-semibold shrink-0 ${
+                          className={`text-[10px] font-semibold shrink-0 ${
                             isOverdue ? 'text-rose-500 font-bold' : 'text-muted-theme'
                           }`}
                         >
-                          {isOverdue ? `atrasada (${formatDateBR(r.due_date).slice(0, 5)})` : 'revisão'}
+                          {isOverdue ? formatDateBR(r.due_date).slice(0, 5) : 'hoje'}
                         </span>
                       </div>
                     );
                   })}
 
                   {hiddenReviewsCount > 0 && (
-                    <div className="pt-0.5">
+                    <div>
                       <button
                         type="button"
                         onClick={() => setShowAllPlanReviews((v) => !v)}
-                        className="text-xs font-bold text-teal-600 dark:text-teal-400 underline underline-offset-2 hover:opacity-80"
+                        className="text-[11px] font-bold text-teal-600 dark:text-teal-400 underline underline-offset-2 hover:opacity-80"
                       >
                         {showAllPlanReviews
-                          ? 'mostrar menos revisões'
-                          : `mais ${hiddenReviewsCount} ${hiddenReviewsCount === 1 ? 'revisão' : 'revisões'}`}
+                          ? 'mostrar menos'
+                          : `+ ${hiddenReviewsCount} ${hiddenReviewsCount === 1 ? 'revisão' : 'revisões'}`}
                       </button>
                     </div>
                   )}
 
                   {/* Flashcards vencidos hoje */}
                   {dueFlashcards.length > 0 && (
-                    <div className="relative flex items-start justify-between gap-3">
-                      <span className="absolute -left-6 top-0.5 w-5 h-5 rounded-full border-2 border-indigo-400 bg-[var(--bg-card)]" />
+                    <div className="relative flex items-start justify-between gap-2">
+                      <span className="absolute -left-5 top-0.5 w-4 h-4 rounded-full border-2 border-indigo-400 bg-[var(--bg-card)]" />
                       <div className="min-w-0">
                         <Link
                           href={`/p/${profile?.id}/flashcards`}
-                          className="text-sm font-bold hover:text-teal-500 hover:underline transition"
+                          className="text-xs font-bold hover:text-teal-500 hover:underline transition block truncate"
                         >
                           Revisar Flashcards
                         </Link>
-                        <p className="text-xs text-muted-theme">
-                          {dueFlashcards.length} flashcard(s) vencido(s) hoje
+                        <p className="text-[11px] text-muted-theme">
+                          {dueFlashcards.length} vencido(s) hoje
                         </p>
                       </div>
                       <Link
                         href={`/p/${profile?.id}/flashcards`}
-                        className="text-xs font-bold text-teal-600 dark:text-teal-400 hover:underline shrink-0"
+                        className="text-[11px] font-bold text-teal-600 dark:text-teal-400 hover:underline shrink-0"
                       >
                         começar
                       </Link>
@@ -997,35 +984,35 @@ export default function DashboardPage() {
                     const durLabel =
                       blk.minutes >= 60
                         ? `${Math.floor(blk.minutes / 60)}h${blk.minutes % 60 > 0 ? ` ${blk.minutes % 60}m` : ''}`
-                        : `${blk.minutes} min`;
+                        : `${blk.minutes}m`;
                     return (
-                      <div key={blk.id} className="relative flex items-start justify-between gap-3">
+                      <div key={blk.id} className="relative flex items-start justify-between gap-2">
                         <span
-                          className={`absolute -left-6 top-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center ${
+                          className={`absolute -left-5 top-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center ${
                             blk.done
                               ? 'bg-emerald-500 border-emerald-500 text-white'
                               : 'border-slate-300 dark:border-slate-600 bg-[var(--bg-card)]'
                           }`}
                         >
-                          {blk.done && <CheckCircle2 className="w-3.5 h-3.5" />}
+                          {blk.done && <CheckCircle2 className="w-3 h-3" />}
                         </span>
                         <div className="min-w-0">
-                          <p className={`text-sm font-bold truncate ${blk.done ? 'line-through opacity-60' : ''}`}>
+                          <p className={`text-xs font-bold truncate ${blk.done ? 'line-through opacity-60' : ''}`}>
                             {blk.subject.name}
                           </p>
-                          <p className="text-xs text-muted-theme truncate">
+                          <p className="text-[11px] text-muted-theme truncate">
                             {blk.plannedTopics.length > 0
                               ? blk.plannedTopics.map((t) => t.title).join(' · ')
-                              : 'Sessão do ciclo de estudos'}
+                              : 'Sessão do ciclo'}
                           </p>
                         </div>
                         <div className="text-right shrink-0">
-                          <p className="text-[11px] font-semibold text-muted-theme">{durLabel}</p>
+                          <p className="text-[10px] font-semibold text-muted-theme">{durLabel}</p>
                           {!blk.done && (
                             <button
                               type="button"
                               onClick={() => startStopwatch(blk.subject.id, firstTp?.id || null)}
-                              className="text-xs font-extrabold text-teal-600 dark:text-teal-400 hover:underline"
+                              className="text-[11px] font-extrabold text-teal-600 dark:text-teal-400 hover:underline"
                             >
                               começar
                             </button>
@@ -1037,29 +1024,29 @@ export default function DashboardPage() {
 
                   {/* Tarefas / metas manuais da Agenda de hoje */}
                   {todayManualTasks.map((task) => (
-                    <div key={task.id} className="relative flex items-start justify-between gap-3">
+                    <div key={task.id} className="relative flex items-start justify-between gap-2">
                       <span
-                        className={`absolute -left-6 top-0.5 w-5 h-5 rounded-full border-2 ${
+                        className={`absolute -left-5 top-0.5 w-4 h-4 rounded-full border-2 ${
                           task.done
                             ? 'bg-emerald-500 border-emerald-500'
                             : 'border-slate-300 dark:border-slate-600 bg-[var(--bg-card)]'
                         }`}
                       />
                       <div className="min-w-0">
-                        <p className={`text-sm font-bold truncate ${task.done ? 'line-through opacity-60' : ''}`}>
+                        <p className={`text-xs font-bold truncate ${task.done ? 'line-through opacity-60' : ''}`}>
                           {task.text}
                         </p>
-                        <p className="text-xs text-muted-theme">Meta na Agenda</p>
+                        <p className="text-[11px] text-muted-theme">Meta na Agenda</p>
                       </div>
-                      <span className="text-[11px] text-muted-theme shrink-0">hoje</span>
+                      <span className="text-[10px] text-muted-theme shrink-0">hoje</span>
                     </div>
                   ))}
                 </div>
               )}
 
-              {/* Ações inferiores do plano de hoje */}
-              <div className="pt-2 space-y-2.5">
-                <div className="flex flex-wrap items-center gap-2.5">
+              {/* Ações inferiores compactas */}
+              <div className="pt-2 border-t border-theme/70 space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {nextStudySubject && (
                     <button
                       type="button"
@@ -1070,83 +1057,40 @@ export default function DashboardPage() {
                           firstPendingBlock?.plannedTopics[0]?.id || null
                         );
                       }}
-                      className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-2 shadow-sm transition"
+                      className="flex-1 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-sm transition"
                     >
                       <Play className="w-3.5 h-3.5 fill-current" />
-                      Iniciar sessão de estudos
+                      Iniciar sessão
                     </button>
                   )}
                   <Link
                     href={`/p/${profile?.id}/agenda`}
-                    className="px-4 py-2.5 rounded-xl subtle-surface border border-theme hover:border-teal-500/50 text-xs font-bold inline-flex items-center gap-1.5 transition"
+                    className="px-3 py-2 rounded-xl subtle-surface border border-theme hover:border-teal-500/50 text-xs font-bold inline-flex items-center gap-1.5 transition"
                   >
                     <Calendar className="w-3.5 h-3.5" />
-                    Ver semana
+                    Semana
                   </Link>
                 </div>
-                <div>
-                  <Link
-                    href={`/p/${profile?.id}/agenda`}
-                    className="text-xs font-semibold text-teal-600 dark:text-teal-400 hover:underline"
-                  >
-                    Dia apertado? Ajustar a rotina
-                  </Link>
-                </div>
+                <Link
+                  href={`/p/${profile?.id}/agenda`}
+                  className="text-[11px] font-semibold text-teal-600 dark:text-teal-400 hover:underline inline-block"
+                >
+                  Dia apertado? Ajustar a rotina
+                </Link>
               </div>
             </div>
-          </div>
+          </>
         );
       })()}
-
-            {/* TAREFAS, AULAS, TRABALHOS E PROVAS (FACULDADE / ESCOLA) */}
-      {studyMode.showAgendaTasksHighlight && (
-        <div className="card-surface rounded-3xl p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="font-bold text-base flex items-center gap-2">
-              <Calendar className="w-4 h-4 text-indigo-500" />
-              {studyMode.id === 'faculdade'
-                ? 'Próximas Aulas, Trabalhos & Provas'
-                : 'Deveres & Provas da Semana'}
-            </h2>
-            <Link
-              href={`/p/${profile?.id}/agenda`}
-              className="text-xs font-bold text-teal-700 dark:text-teal-300 hover:underline"
-            >
-              Gerenciar na Agenda →
-            </Link>
-          </div>
-          {upcomingAgendaTasks.length === 0 ? (
-            <p className="text-xs text-muted-theme">
-              Nenhuma aula, trabalho ou prova agendada ainda. Registre entregas e avaliações na aba <strong>Agenda & Notas</strong> para acompanhar tudo aqui.
-            </p>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-              {upcomingAgendaTasks.slice(0, 4).map((item) => (
-                <div
-                  key={item.id}
-                  className="subtle-surface rounded-2xl px-4 py-3 flex items-center justify-between gap-3 text-xs"
-                >
-                  <div className="min-w-0">
-                    <span className="inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 mb-1">
-                      {item.kind || 'Tarefa'}
-                    </span>
-                    <p className="font-semibold truncate">{item.text}</p>
-                  </div>
-                  <span className="font-bold text-muted-theme shrink-0">
-                    {formatDateBR(item.date).slice(0, 5)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
         </div>
-      )}
 
+        {/* COLUNA DIREITA (8/12): ESTATÍSTICAS, KPIs E GRÁFICOS DE DESEMPENHO */}
+        <div className="xl:col-span-8 space-y-5">
       {/* 4. RESUMO DO PROGRESSO (4 INDICADORES COM PERÍODO E DENOMINADOR) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <Link
           href={`/p/${profile?.id}/ciclo`}
-          className="card-surface rounded-3xl p-5 hover:border-teal-500/40 block space-y-2"
+          className="card-surface rounded-2xl p-4 hover:border-teal-500/40 block space-y-1.5"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wide text-muted-theme">
@@ -1154,7 +1098,7 @@ export default function DashboardPage() {
             </span>
             <Clock className="w-4 h-4 text-teal-600" />
           </div>
-          <p className="text-2xl font-extrabold">{formatDurationHM(todaySeconds)}</p>
+          <p className="text-xl font-extrabold">{formatDurationHM(todaySeconds)}</p>
           <p className="text-xs text-muted-theme">
             de uma meta diária de <strong>{dailyGoalHours}h</strong>
           </p>
@@ -1169,7 +1113,7 @@ export default function DashboardPage() {
         {studyMode.showAgendaTasksHighlight ? (
           <Link
             href={`/p/${profile?.id}/agenda`}
-            className="card-surface rounded-3xl p-5 hover:border-teal-500/40 block space-y-2"
+            className="card-surface rounded-2xl p-4 hover:border-teal-500/40 block space-y-1.5"
           >
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-wide text-muted-theme">
@@ -1177,7 +1121,7 @@ export default function DashboardPage() {
               </span>
               <Calendar className="w-4 h-4 text-indigo-500" />
             </div>
-            <p className="text-2xl font-extrabold">
+            <p className="text-xl font-extrabold">
               {upcomingAgendaTasks.length}{' '}
               {upcomingAgendaTasks.length === 1 ? 'pendente' : 'pendentes'}
             </p>
@@ -1190,7 +1134,7 @@ export default function DashboardPage() {
         ) : studyMode.id === 'livre' || studyMode.id === 'outro' ? (
           <Link
             href={`/p/${profile?.id}/evolucao`}
-            className="card-surface rounded-3xl p-5 hover:border-teal-500/40 block space-y-2"
+            className="card-surface rounded-2xl p-4 hover:border-teal-500/40 block space-y-1.5"
           >
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-wide text-muted-theme">
@@ -1198,7 +1142,7 @@ export default function DashboardPage() {
               </span>
               <Target className="w-4 h-4 text-emerald-600" />
             </div>
-            <p className="text-2xl font-extrabold">
+            <p className="text-xl font-extrabold">
               {weekLogs.length} {weekLogs.length === 1 ? 'sessão' : 'sessões'}
             </p>
             <p className="text-xs text-muted-theme">
@@ -1208,7 +1152,7 @@ export default function DashboardPage() {
         ) : (
           <Link
             href={`/p/${profile?.id}/evolucao`}
-            className="card-surface rounded-3xl p-5 hover:border-teal-500/40 block space-y-2"
+            className="card-surface rounded-2xl p-4 hover:border-teal-500/40 block space-y-1.5"
           >
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-wide text-muted-theme">
@@ -1216,7 +1160,7 @@ export default function DashboardPage() {
               </span>
               <Target className="w-4 h-4 text-emerald-600" />
             </div>
-            <p className="text-2xl font-extrabold">
+            <p className="text-xl font-extrabold">
               {weekQuestions > 0 ? `${weekAccuracy}%` : '0 questões'}
             </p>
             <p className="text-xs text-muted-theme">
@@ -1229,7 +1173,7 @@ export default function DashboardPage() {
 
         <Link
           href={`/p/${profile?.id}/estudos`}
-          className="card-surface rounded-3xl p-5 hover:border-teal-500/40 block space-y-2"
+          className="card-surface rounded-2xl p-4 hover:border-teal-500/40 block space-y-1.5"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wide text-muted-theme">
@@ -1237,7 +1181,7 @@ export default function DashboardPage() {
             </span>
             <CheckCircle2 className="w-4 h-4 text-teal-600" />
           </div>
-          <p className="text-2xl font-extrabold">
+          <p className="text-xl font-extrabold">
             {studiedTopicsCount} de {topics.length}
           </p>
           <p className="text-xs text-muted-theme">
@@ -1253,7 +1197,7 @@ export default function DashboardPage() {
 
         <Link
           href={`/p/${profile?.id}/revisoes`}
-          className="card-surface rounded-3xl p-5 hover:border-teal-500/40 block space-y-2"
+          className="card-surface rounded-2xl p-4 hover:border-teal-500/40 block space-y-1.5"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wide text-muted-theme">
@@ -1261,16 +1205,16 @@ export default function DashboardPage() {
             </span>
             <Layers className="w-4 h-4 text-amber-500" />
           </div>
-          <p className="text-2xl font-extrabold">{dueReviews.length} pendentes</p>
+          <p className="text-xl font-extrabold">{dueReviews.length} pendentes</p>
           <p className="text-xs text-muted-theme">
             + {dueFlashcards.length} flashcard(s) vencido(s)
           </p>
         </Link>
       </div>
 
+
       {/* 5. TENDÊNCIA RECENTE (7 DIAS) + O QUE ESTÁ MAIS EM RISCO */}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-        <div className="xl:col-span-2 card-surface rounded-3xl p-5 sm:p-6 space-y-5">
+        <div className="card-surface rounded-3xl p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="font-bold text-base">
@@ -1482,6 +1426,55 @@ export default function DashboardPage() {
           </div>
         </div>
 
+
+        </div>
+      </div>
+
+            {/* TAREFAS, AULAS, TRABALHOS E PROVAS (FACULDADE / ESCOLA) */}
+      {studyMode.showAgendaTasksHighlight && (
+        <div className="card-surface rounded-3xl p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-bold text-base flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-indigo-500" />
+              {studyMode.id === 'faculdade'
+                ? 'Próximas Aulas, Trabalhos & Provas'
+                : 'Deveres & Provas da Semana'}
+            </h2>
+            <Link
+              href={`/p/${profile?.id}/agenda`}
+              className="text-xs font-bold text-teal-700 dark:text-teal-300 hover:underline"
+            >
+              Gerenciar na Agenda →
+            </Link>
+          </div>
+          {upcomingAgendaTasks.length === 0 ? (
+            <p className="text-xs text-muted-theme">
+              Nenhuma aula, trabalho ou prova agendada ainda. Registre entregas e avaliações na aba <strong>Agenda & Notas</strong> para acompanhar tudo aqui.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {upcomingAgendaTasks.slice(0, 4).map((item) => (
+                <div
+                  key={item.id}
+                  className="subtle-surface rounded-2xl px-4 py-3 flex items-center justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0">
+                    <span className="inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 mb-1">
+                      {item.kind || 'Tarefa'}
+                    </span>
+                    <p className="font-semibold truncate">{item.text}</p>
+                  </div>
+                  <span className="font-bold text-muted-theme shrink-0">
+                    {formatDateBR(item.date).slice(0, 5)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+
         {/* Prioridades com Motivo Explícito */}
         <div className="card-surface rounded-3xl p-6 space-y-4">
           <div className="flex items-center justify-between">
@@ -1521,7 +1514,6 @@ export default function DashboardPage() {
             </div>
           )}
         </div>
-      </div>
 
       {/* 6. DETALHE SECUNDÁRIO RECOLHÍVEL: CONSTÂNCIA 30 DIAS */}
       <div className="card-surface rounded-3xl p-5">

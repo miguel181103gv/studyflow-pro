@@ -1,5 +1,7 @@
 'use client';
 
+import { getCachedBoardStyle } from '@/lib/boardStyleCache';
+
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useAiProviderName } from '@/lib/useAiProvider';
@@ -775,6 +777,31 @@ export default function QuestoesPage() {
     const labelTarget = topicTitleSnap || subjectNameSnap || 'Matéria';
 
     setShowAddPanel(false);
+    // Abre automaticamente a matéria/tópico alvo para o usuário ver as questões surgindo ao vivo
+    setExpandedSubjects((prev) => ({ ...prev, [subjectIdSnap]: true }));
+    if (topicIdSnap) {
+      setSelectedScope({ type: 'topic', subjectId: subjectIdSnap, topicId: topicIdSnap });
+    } else {
+      setSelectedScope({ type: 'subject', subjectId: subjectIdSnap });
+    }
+
+    const appendLiveQuestions = (items: BankQuestion[]) => {
+      if (items.length === 0) return;
+      try {
+        const rawExisting = localStorage.getItem(bankKeySnap);
+        const prevArr = rawExisting ? JSON.parse(rawExisting) : [];
+        const existingIds = new Set(
+          (Array.isArray(prevArr) ? prevArr : []).map((x: BankQuestion) => x.id)
+        );
+        const fresh = items.filter((x) => !existingIds.has(x.id));
+        if (fresh.length === 0) return;
+        const nextArr = [...fresh, ...(Array.isArray(prevArr) ? prevArr : [])];
+        localStorage.setItem(bankKeySnap, JSON.stringify(nextArr));
+        window.dispatchEvent(new CustomEvent('sf-question-bank-updated'));
+      } catch {
+        // ignore
+      }
+    };
 
     const fetchBatch = async (qty: number, boardExamples = ''): Promise<BankQuestion[]> => {
       const res = await fetch('/api/gemini', {
@@ -827,90 +854,86 @@ export default function QuestoesPage() {
         .filter((x): x is BankQuestion => Boolean(x));
     };
 
+    const fetchSingleWithRetry = async (boardExamples: string): Promise<BankQuestion[]> => {
+      let lastErr: unknown = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const items = await fetchBatch(1, boardExamples);
+          if (items.length > 0) return items;
+        } catch (err) {
+          lastErr = err;
+          if (attempt < 2) {
+            await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+          }
+        }
+      }
+      throw lastErr instanceof Error ? lastErr : new Error('Tempo esgotado ao gerar questão.');
+    };
+
     runAiJob({
       id: aiGenJobId,
       kind: 'quiz',
       label: `Gerando ${countSnap} questões de ${labelTarget}`,
       route: `/p/${profile.id}/questoes`,
-      successMsg: `${plural(countSnap, 'questão gerada', 'questões geradas')} para ${labelTarget}!`,
+      successMsg: `Geração finalizada para ${labelTarget}!`,
       task: async () => {
-        let boardExamples = '';
-        if (boardSnap) {
-          try {
-            updateAiJobProgress(aiGenJobId, 4, `Pesquisando estilo da banca ${boardSnap}...`);
-            const stRes = await fetch('/api/gemini', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                action: 'fetch_board_style',
-                board: boardSnap,
-                profileName: profile?.name || '',
-                subjectName: subjectNameSnap,
-              }),
-            });
-            const stJson = await stRes.json();
-            if (stRes.ok && stJson.ok && stJson.data?.examples) {
-              boardExamples = String(stJson.data.examples);
-            }
-          } catch {
-            // ignore
-          }
-        }
-        const collected: BankQuestion[] = [];
-        try {
-          const batchSizes: number[] = [];
-          let rem = countSnap;
-          while (rem > 0) {
-            const q = Math.min(2, rem);
-            batchSizes.push(q);
-            rem -= q;
-          }
+        const boardExamples = boardSnap
+          ? await getCachedBoardStyle({
+              board: boardSnap,
+              profileName: profile?.name || '',
+              subjectName: subjectNameSnap,
+              onSearching: () =>
+                updateAiJobProgress(
+                  aiGenJobId,
+                  4,
+                  `Pesquisando estilo da banca ${boardSnap} (só 1 vez)...`
+                ),
+            })
+          : '';
+        updateAiJobProgress(
+          aiGenJobId,
+          8,
+          `Gerando questões de ${labelTarget} (0/${countSnap})...`
+        );
 
+        let generatedCount = 0;
+        let failedCount = 0;
+        try {
+          // 1 questão por requisição com até 3 tentativas: respeita o teto de 60s da Vercel mesmo no DeepSeek Pro
+          // e exibe cada questão imediatamente assim que fica pronta!
           let cursor = 0;
-          const workerCount = Math.min(3, batchSizes.length);
+          const workerCount = Math.min(2, countSnap);
           const workers = Array.from({ length: workerCount }, async () => {
-            while (cursor < batchSizes.length) {
-              const idx = cursor++;
-              const batchQty = batchSizes[idx];
+            while (cursor < countSnap) {
+              const slot = cursor++;
+              if (slot >= countSnap) break;
               try {
-                const items = await fetchBatch(batchQty, boardExamples);
-                collected.push(...items);
+                const items = await fetchSingleWithRetry(boardExamples);
+                generatedCount += items.length;
+                appendLiveQuestions(items);
               } catch {
-                if (batchQty > 1) {
-                  for (let k = 0; k < batchQty; k++) {
-                    const single = await fetchBatch(1, boardExamples);
-                    collected.push(...single);
-                  }
-                } else {
-                  throw new Error('Tempo esgotado no servidor. Tente novamente.');
-                }
+                failedCount++;
               }
-              const pct = Math.min(100, Math.round((collected.length / countSnap) * 100));
+              const doneSlots = generatedCount + failedCount;
+              const pct = Math.min(99, Math.round((doneSlots / countSnap) * 100));
               updateAiJobProgress(
                 aiGenJobId,
                 pct,
-                `${labelTarget}: ${collected.length}/${countSnap} questões (${pct}%)`
+                `${labelTarget}: ${generatedCount}/${countSnap} ${
+                  generatedCount === 1 ? 'questão pronta' : 'questões prontas'
+                } (${pct}%)`
               );
             }
           });
           await Promise.all(workers);
         } finally {
-          if (collected.length > 0) {
-            try {
-              const rawExisting = localStorage.getItem(bankKeySnap);
-              const prevArr = rawExisting ? JSON.parse(rawExisting) : [];
-              const nextArr = [...collected, ...(Array.isArray(prevArr) ? prevArr : [])];
-              localStorage.setItem(bankKeySnap, JSON.stringify(nextArr));
-              if (profile?.user_id && profile?.id) pushQuestionsToCloud(profile.user_id, profile.id);
-              window.dispatchEvent(new CustomEvent('sf-question-bank-updated'));
-            } catch {
-              // ignore
-            }
+          if (generatedCount > 0 && profile?.user_id && profile?.id) {
+            pushQuestionsToCloud(profile.user_id, profile.id);
           }
         }
 
-        if (collected.length === 0) {
-          throw new Error('Nenhuma questão foi gerada.');
+        if (generatedCount === 0) {
+          throw new Error('Não foi possível gerar questões agora. Tente novamente em instantes.');
         }
       },
     });

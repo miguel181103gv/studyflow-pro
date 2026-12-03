@@ -129,7 +129,18 @@ async function callDeepSeek(
     'Responda em PT-BR.' + (jsonMode ? ' Retorne apenas JSON válido.' : ''),
   ].join(' ');
 
-  for (const dsModel of dsModels) {
+  const callStart = Date.now();
+  const totalBudgetMs = hasImage ? 42000 : 52000;
+
+  for (let mIdx = 0; mIdx < dsModels.length; mIdx++) {
+    const dsModel = dsModels[mIdx];
+    const remainingMs = totalBudgetMs - (Date.now() - callStart);
+    if (remainingMs < 6000) break;
+    // Dá até 38s ao primeiro modelo (Pro) para sobrar margem de fallback dentro do limite de 60s da Vercel
+    const perModelTimeout =
+      mIdx === 0 && dsModels.length > 1
+        ? Math.min(hasImage ? 35000 : preferPro ? 38000 : 24000, remainingMs)
+        : remainingMs;
     try {
       const useThinking = preferPro && dsModel === 'deepseek-flash';
       const res = await fetch('https://api.deepseek.com/chat/completions', {
@@ -154,7 +165,7 @@ async function callDeepSeek(
             : {}),
           ...(jsonMode && !useThinking ? { response_format: { type: 'json_object' } } : {}),
         }),
-        signal: AbortSignal.timeout(hasImage ? 35000 : preferPro ? 45000 : 24000),
+        signal: AbortSignal.timeout(perModelTimeout),
       });
 
       if (!res.ok) {
@@ -1608,7 +1619,10 @@ JSON:
 
       let data: unknown = null;
       let lastParseErr: unknown = null;
+      const startedAt = Date.now();
       for (let attempt = 0; attempt < 2; attempt++) {
+        // Evita estourar o teto de 60s da Vercel tentando uma segunda chamada quando a primeira já levou >28s
+        if (attempt > 0 && Date.now() - startedAt > 28000) break;
         try {
           const raw = await callGemini([{ text: prompt }], true, false, true);
           data = extractJsonObject(raw);

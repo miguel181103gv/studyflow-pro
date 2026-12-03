@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useProfile } from '@/components/ProfileProvider';
 import { CLOUD_SYNC_EVENT, pushGeneratedSimuladosToCloud, pushQuestionsToCloud } from '@/lib/cloudSync';
 import { useGlobal } from '@/components/GlobalProvider';
+import { getCachedBoardStyle } from '@/lib/boardStyleCache';
 import { DictionaryText } from '@/components/DictionaryText';
 import { ExplainForChildButton } from '@/components/ExplainForChildButton';
 import { useAiProviderName } from '@/lib/useAiProvider';
@@ -515,26 +516,18 @@ export default function SimuladosPage() {
       route: `/p/${profile.id}/simulados`,
       successMsg: `Simulado "${titleSnap}" pronto!`,
       task: async () => {
-        let boardExamples = '';
-        try {
-          updateAiJobProgress(simJobId, 3, `Pesquisando estilo real da banca ${boardSnap}...`);
-          const stRes = await fetch('/api/gemini', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              action: 'fetch_board_style',
-              board: boardSnap,
-              profileName: profile?.name || '',
-              subjectName: plan[0]?.subject.name || '',
-            }),
-          });
-          const stJson = await stRes.json();
-          if (stRes.ok && stJson.ok && stJson.data?.examples) {
-            boardExamples = String(stJson.data.examples);
-          }
-        } catch {
-          // ignore
-        }
+        const boardExamples = await getCachedBoardStyle({
+          board: boardSnap,
+          profileName: profile?.name || '',
+          subjectName: plan[0]?.subject.name || '',
+          onSearching: () =>
+            updateAiJobProgress(
+              simJobId,
+              3,
+              `Pesquisando estilo da banca ${boardSnap} (só 1 vez)...`
+            ),
+        });
+        updateAiJobProgress(simJobId, 6, `Gerando questões do simulado (0/${totalSnap})...`);
 
         const collected: SimQuestion[] = [];
         try {
