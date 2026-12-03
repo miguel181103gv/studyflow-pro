@@ -827,7 +827,7 @@ REGRAS:
 JSON:
 {"corrected_word":"${cleanW}","meaning":"Significado curto e direto no contexto certo.","example":"Frase curta de exemplo na área ou vazio."}`;
 
-      const raw = await callGemini([{ text: `${prompt}\n${STRICT_LEGAL_ACCURACY_RULE}` }], true, false, true);
+      const raw = await callGemini([{ text: `${prompt}\n${STRICT_LEGAL_ACCURACY_RULE}` }], true, false, false);
       const parsed = extractJsonObject(raw);
       return NextResponse.json({ ok: true, data: parsed });
     }
