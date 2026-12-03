@@ -454,7 +454,7 @@ export default function ConfigPage() {
   }
 
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className="space-y-5">
       <div>
         <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
           Configurações & Backup
@@ -464,78 +464,8 @@ export default function ConfigPage() {
         </p>
       </div>
 
-      {/* Status da Conta */}
-      <div className="card-surface rounded-3xl p-5 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-emerald-500/15 text-emerald-600 flex items-center justify-center">
-            <CheckCircle2 className="w-5 h-5" />
-          </div>
-          <div>
-            <p className="text-sm font-bold">Sincronização Automática Ativa</p>
-            <p className="text-xs text-muted-theme">
-              Conectado como {userEmail} · PC e iPhone sempre iguais
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* Senha de Acesso (para entrar sem precisar do Google) */}
-      <form onSubmit={handleSavePassword} className="card-surface rounded-3xl p-6 space-y-4">
-        <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0 mt-0.5">
-            <KeyRound className="w-5 h-5" />
-          </div>
-          <div>
-            <h2 className="font-bold text-base">Senha de Acesso (Login sem Google)</h2>
-            <p className="text-xs text-muted-theme mt-0.5">
-              Defina uma senha para entrar na mesma conta (<strong>{userEmail}</strong>) usando apenas e-mail e senha em aparelhos onde o botão do Google não funciona (ex.: iPad Air antigo).
-            </p>
-          </div>
-        </div>
-
-        {passwordMsg && (
-          <div
-            className={`rounded-xl px-3.5 py-2.5 text-xs border ${
-              passwordMsg.ok
-                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
-                : 'bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-300'
-            }`}
-          >
-            {passwordMsg.text}
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <input
-            type="password"
-            minLength={6}
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-            placeholder="Nova senha (mín. 6 caracteres)"
-            className="rounded-xl subtle-surface border border-theme px-3.5 py-2.5 text-xs"
-          />
-          <input
-            type="password"
-            minLength={6}
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-            placeholder="Confirmar nova senha"
-            className="rounded-xl subtle-surface border border-theme px-3.5 py-2.5 text-xs"
-          />
-        </div>
-
-        <div className="flex justify-end">
-          <button
-            type="submit"
-            disabled={savingPassword}
-            className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
-          >
-            {savingPassword && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-            Salvar Senha de Acesso
-          </button>
-        </div>
-      </form>
-
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        <div className="xl:col-span-6 space-y-5">
       {/* Banca Examinadora & Estilo de Cobrança */}
       <form onSubmit={handleSaveBoardStyle} className="card-surface rounded-3xl p-6 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -655,6 +585,271 @@ export default function ConfigPage() {
           </button>
         </div>
       </form>
+
+
+      {/* Edição Completa das Informações do Edital */}
+      <form onSubmit={handleSave} className="card-surface rounded-3xl p-6 space-y-4">
+        <h2 className="font-bold text-base">Modo de Estudo & Metas</h2>
+
+        <div>
+          <label className="block text-xs font-semibold text-muted-theme mb-1.5">
+            Para que você está usando este plano?
+          </label>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            {STUDY_MODE_LIST.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setStudyMode(m.id)}
+                className={`px-3 py-2 rounded-xl text-xs font-semibold border text-left flex items-center gap-1.5 ${
+                  studyMode === m.id
+                    ? 'bg-teal-600 text-white border-teal-600'
+                    : 'subtle-surface border-theme hover:opacity-85'
+                }`}
+              >
+                <span>{m.icon}</span>
+                <span className="truncate">{m.shortLabel}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div>
+            <label className="block text-xs font-semibold text-muted-theme mb-1">
+              {modeCfg.nameLabel.replace(' *', '')}
+            </label>
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="w-full rounded-2xl subtle-surface border border-theme px-4 py-2.5 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-muted-theme mb-1">{modeCfg.roleLabel}</label>
+            <input
+              value={roleTitle}
+              onChange={(e) => setRoleTitle(e.target.value)}
+              className="w-full rounded-2xl subtle-surface border border-theme px-4 py-2.5 text-sm"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+          <div>
+            <label className="block text-xs font-semibold text-muted-theme mb-1">
+              {modeCfg.examDateLabel}
+            </label>
+            <input
+              type="date"
+              value={examDate}
+              onChange={(e) => setExamDate(e.target.value)}
+              className="w-full rounded-2xl subtle-surface border border-theme px-4 py-2.5 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-muted-theme mb-1">
+              Meta Diária (horas)
+            </label>
+            <input
+              type="number"
+              step="0.5"
+              min="0.5"
+              max="16"
+              value={dailyGoal}
+              onChange={(e) => setDailyGoal(e.target.value)}
+              className="w-full rounded-2xl subtle-surface border border-theme px-4 py-2.5 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-muted-theme mb-1">
+              Meta de Acertos (%)
+            </label>
+            <input
+              type="number"
+              min="40"
+              max="100"
+              value={targetAcc}
+              onChange={(e) => setTargetAcc(e.target.value)}
+              className="w-full rounded-2xl subtle-surface border border-theme px-4 py-2.5 text-sm"
+            />
+          </div>
+        </div>
+
+        {modeCfg.hasSalaryRaioX && (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-muted-theme mb-1">
+                  Salário Base
+                </label>
+                <input
+                  value={salaryBase}
+                  onChange={(e) => setSalaryBase(e.target.value)}
+                  className="w-full rounded-2xl subtle-surface border border-theme px-4 py-2.5 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-muted-theme mb-1">
+                  Vale-Alimentação
+                </label>
+                <input
+                  value={vale}
+                  onChange={(e) => setVale(e.target.value)}
+                  className="w-full rounded-2xl subtle-surface border border-theme px-4 py-2.5 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-muted-theme mb-1">Jornada</label>
+                <input
+                  value={workload}
+                  onChange={(e) => setWorkload(e.target.value)}
+                  placeholder="Ex: 40h/sem"
+                  className="w-full rounded-2xl subtle-surface border border-theme px-4 py-2.5 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-muted-theme mb-1">
+                  Status do Concurso
+                </label>
+                <input
+                  value={statusText}
+                  onChange={(e) => setStatusText(e.target.value)}
+                  placeholder="Ex: Edital publicado / Autorizado"
+                  className="w-full rounded-2xl subtle-surface border border-theme px-4 py-2.5 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-muted-theme mb-1">
+                  Benefícios / Extras
+                </label>
+                <input
+                  value={extras}
+                  onChange={(e) => setExtras(e.target.value)}
+                  placeholder="Ex: Aux. Saúde, Home Office, PLR..."
+                  className="w-full rounded-2xl subtle-surface border border-theme px-4 py-2.5 text-sm"
+                />
+              </div>
+            </div>
+          </>
+        )}
+
+        <div className="flex items-center gap-3 pt-1">
+          <button
+            type="submit"
+            className="px-6 py-3 rounded-2xl bg-teal-600 hover:bg-teal-500 text-white text-sm font-bold shadow-sm"
+          >
+            Salvar Alterações do Edital
+          </button>
+          {savedMsg && (
+            <span className="text-xs text-emerald-600 font-bold">Salvo na nuvem!</span>
+          )}
+        </div>
+      </form>
+
+
+      {/* Temas */}
+      <div className="card-surface rounded-3xl p-6 space-y-3">
+        <h2 className="font-bold text-base">Aparência / Tema</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {THEMES.map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setTheme(t.id)}
+              className={`text-left rounded-2xl p-4 border transition flex items-center justify-between ${
+                theme === t.id
+                  ? 'border-teal-600 bg-teal-600/10'
+                  : 'border-theme subtle-surface hover:opacity-85'
+              }`}
+            >
+              <div>
+                <p className="text-sm font-bold">{t.name}</p>
+                <p className="text-xs text-muted-theme">{t.desc}</p>
+              </div>
+              {theme === t.id && <Check className="w-4 h-4 text-teal-600 shrink-0" />}
+            </button>
+          ))}
+        </div>
+      </div>
+
+
+        </div>
+        <div className="xl:col-span-6 space-y-5">
+      {/* Status da Conta */}
+      <div className="card-surface rounded-3xl p-5 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 rounded-2xl bg-emerald-500/15 text-emerald-600 flex items-center justify-center">
+            <CheckCircle2 className="w-5 h-5" />
+          </div>
+          <div>
+            <p className="text-sm font-bold">Sincronização Automática Ativa</p>
+            <p className="text-xs text-muted-theme">
+              Conectado como {userEmail} · PC e iPhone sempre iguais
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Senha de Acesso (para entrar sem precisar do Google) */}
+      <form onSubmit={handleSavePassword} className="card-surface rounded-3xl p-6 space-y-4">
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 rounded-2xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0 mt-0.5">
+            <KeyRound className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="font-bold text-base">Senha de Acesso (Login sem Google)</h2>
+            <p className="text-xs text-muted-theme mt-0.5">
+              Defina uma senha para entrar na mesma conta (<strong>{userEmail}</strong>) usando apenas e-mail e senha em aparelhos onde o botão do Google não funciona (ex.: iPad Air antigo).
+            </p>
+          </div>
+        </div>
+
+        {passwordMsg && (
+          <div
+            className={`rounded-xl px-3.5 py-2.5 text-xs border ${
+              passwordMsg.ok
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                : 'bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-300'
+            }`}
+          >
+            {passwordMsg.text}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <input
+            type="password"
+            minLength={6}
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            placeholder="Nova senha (mín. 6 caracteres)"
+            className="rounded-xl subtle-surface border border-theme px-3.5 py-2.5 text-xs"
+          />
+          <input
+            type="password"
+            minLength={6}
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            placeholder="Confirmar nova senha"
+            className="rounded-xl subtle-surface border border-theme px-3.5 py-2.5 text-xs"
+          />
+        </div>
+
+        <div className="flex justify-end">
+          <button
+            type="submit"
+            disabled={savingPassword}
+            className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+          >
+            {savingPassword && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            Salvar Senha de Acesso
+          </button>
+        </div>
+      </form>
+
 
       {/* Pontos de Restauração Automáticos (A cada hora · Últimos 7 dias) */}
       <div className="card-surface rounded-3xl p-6 space-y-4">
@@ -824,168 +1019,6 @@ export default function ConfigPage() {
         )}
       </div>
 
-      {/* Edição Completa das Informações do Edital */}
-      <form onSubmit={handleSave} className="card-surface rounded-3xl p-6 space-y-4">
-        <h2 className="font-bold text-base">Modo de Estudo & Metas</h2>
-
-        <div>
-          <label className="block text-xs font-semibold text-muted-theme mb-1.5">
-            Para que você está usando este plano?
-          </label>
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-            {STUDY_MODE_LIST.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setStudyMode(m.id)}
-                className={`px-3 py-2 rounded-xl text-xs font-semibold border text-left flex items-center gap-1.5 ${
-                  studyMode === m.id
-                    ? 'bg-teal-600 text-white border-teal-600'
-                    : 'subtle-surface border-theme hover:opacity-85'
-                }`}
-              >
-                <span>{m.icon}</span>
-                <span className="truncate">{m.shortLabel}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <div>
-            <label className="block text-xs font-semibold text-muted-theme mb-1">
-              {modeCfg.nameLabel.replace(' *', '')}
-            </label>
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="w-full rounded-2xl subtle-surface border border-theme px-4 py-2.5 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-muted-theme mb-1">{modeCfg.roleLabel}</label>
-            <input
-              value={roleTitle}
-              onChange={(e) => setRoleTitle(e.target.value)}
-              className="w-full rounded-2xl subtle-surface border border-theme px-4 py-2.5 text-sm"
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-          <div>
-            <label className="block text-xs font-semibold text-muted-theme mb-1">
-              {modeCfg.examDateLabel}
-            </label>
-            <input
-              type="date"
-              value={examDate}
-              onChange={(e) => setExamDate(e.target.value)}
-              className="w-full rounded-2xl subtle-surface border border-theme px-4 py-2.5 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-muted-theme mb-1">
-              Meta Diária (horas)
-            </label>
-            <input
-              type="number"
-              step="0.5"
-              min="0.5"
-              max="16"
-              value={dailyGoal}
-              onChange={(e) => setDailyGoal(e.target.value)}
-              className="w-full rounded-2xl subtle-surface border border-theme px-4 py-2.5 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-muted-theme mb-1">
-              Meta de Acertos (%)
-            </label>
-            <input
-              type="number"
-              min="40"
-              max="100"
-              value={targetAcc}
-              onChange={(e) => setTargetAcc(e.target.value)}
-              className="w-full rounded-2xl subtle-surface border border-theme px-4 py-2.5 text-sm"
-            />
-          </div>
-        </div>
-
-        {modeCfg.hasSalaryRaioX && (
-          <>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-              <div>
-                <label className="block text-xs font-semibold text-muted-theme mb-1">
-                  Salário Base
-                </label>
-                <input
-                  value={salaryBase}
-                  onChange={(e) => setSalaryBase(e.target.value)}
-                  className="w-full rounded-2xl subtle-surface border border-theme px-4 py-2.5 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-muted-theme mb-1">
-                  Vale-Alimentação
-                </label>
-                <input
-                  value={vale}
-                  onChange={(e) => setVale(e.target.value)}
-                  className="w-full rounded-2xl subtle-surface border border-theme px-4 py-2.5 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-muted-theme mb-1">Jornada</label>
-                <input
-                  value={workload}
-                  onChange={(e) => setWorkload(e.target.value)}
-                  placeholder="Ex: 40h/sem"
-                  className="w-full rounded-2xl subtle-surface border border-theme px-4 py-2.5 text-sm"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
-                <label className="block text-xs font-semibold text-muted-theme mb-1">
-                  Status do Concurso
-                </label>
-                <input
-                  value={statusText}
-                  onChange={(e) => setStatusText(e.target.value)}
-                  placeholder="Ex: Edital publicado / Autorizado"
-                  className="w-full rounded-2xl subtle-surface border border-theme px-4 py-2.5 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-muted-theme mb-1">
-                  Benefícios / Extras
-                </label>
-                <input
-                  value={extras}
-                  onChange={(e) => setExtras(e.target.value)}
-                  placeholder="Ex: Aux. Saúde, Home Office, PLR..."
-                  className="w-full rounded-2xl subtle-surface border border-theme px-4 py-2.5 text-sm"
-                />
-              </div>
-            </div>
-          </>
-        )}
-
-        <div className="flex items-center gap-3 pt-1">
-          <button
-            type="submit"
-            className="px-6 py-3 rounded-2xl bg-teal-600 hover:bg-teal-500 text-white text-sm font-bold shadow-sm"
-          >
-            Salvar Alterações do Edital
-          </button>
-          {savedMsg && (
-            <span className="text-xs text-emerald-600 font-bold">Salvo na nuvem!</span>
-          )}
-        </div>
-      </form>
 
       {/* Exportação e Recuperação Manual (JSON) */}
       <div className="card-surface rounded-3xl p-6 space-y-4">
@@ -1032,27 +1065,7 @@ export default function ConfigPage() {
         )}
       </div>
 
-      {/* Temas */}
-      <div className="card-surface rounded-3xl p-6 space-y-3">
-        <h2 className="font-bold text-base">Aparência / Tema</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {THEMES.map((t) => (
-            <button
-              key={t.id}
-              onClick={() => setTheme(t.id)}
-              className={`text-left rounded-2xl p-4 border transition flex items-center justify-between ${
-                theme === t.id
-                  ? 'border-teal-600 bg-teal-600/10'
-                  : 'border-theme subtle-surface hover:opacity-85'
-              }`}
-            >
-              <div>
-                <p className="text-sm font-bold">{t.name}</p>
-                <p className="text-xs text-muted-theme">{t.desc}</p>
-              </div>
-              {theme === t.id && <Check className="w-4 h-4 text-teal-600 shrink-0" />}
-            </button>
-          ))}
+
         </div>
       </div>
 

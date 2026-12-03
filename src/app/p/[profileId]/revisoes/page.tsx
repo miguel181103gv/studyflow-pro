@@ -413,7 +413,7 @@ ${q.statement}`;
           Nenhuma revisão nesta aba. Marque tópicos em &ldquo;Edital Verticalizado&rdquo; para agendar revisões!
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
           {filtered.map((rev) => {
             const sub = subjects.find((s) => s.id === rev.subject_id);
             const topic = topics.find((t) => t.id === rev.topic_id);

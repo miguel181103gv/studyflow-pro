@@ -2221,197 +2221,201 @@ ${q.statement}`;
                   </div>
                 </form>
               ) : (
-                <form onSubmit={handleSaveDigitizedQuestion} className="space-y-4">
-                  <div className="rounded-2xl border border-dashed border-teal-500/45 p-5 text-center space-y-3">
-                    {converting ? (
-                      <div className="flex flex-col items-center gap-2 text-teal-600 dark:text-teal-400 py-3">
-                        <Loader2 className="w-6 h-6 animate-spin" />
-                        <p className="text-xs font-bold">
-                          Digitalizando a foto e preenchendo os campos abaixo...
-                        </p>
-                      </div>
-                    ) : (
-                      <>
-                        {imgPreviewUrl ? (
-                          <img
-                            src={imgPreviewUrl}
-                            alt="Prévia do print da questão"
-                            className="max-h-44 mx-auto rounded-xl border border-theme object-contain shadow-sm"
-                          />
+                <form onSubmit={handleSaveDigitizedQuestion} className="space-y-3">
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                    {/* Coluna esquerda: Print + Gabarito + Explicação */}
+                    <div className="lg:col-span-5 space-y-3">
+                      <div className="rounded-2xl border border-dashed border-teal-500/45 p-3.5 text-center space-y-2">
+                        {converting ? (
+                          <div className="flex flex-col items-center gap-2 text-teal-600 dark:text-teal-400 py-4">
+                            <Loader2 className="w-5 h-5 animate-spin" />
+                            <p className="text-xs font-bold">
+                              Digitalizando foto e preenchendo os campos...
+                            </p>
+                          </div>
                         ) : (
-                          <ImageIcon className="w-8 h-8 mx-auto text-teal-600 opacity-75" />
+                          <>
+                            {imgPreviewUrl ? (
+                              <img
+                                src={imgPreviewUrl}
+                                alt="Prévia do print da questão"
+                                className="max-h-36 mx-auto rounded-xl border border-theme object-contain shadow-sm"
+                              />
+                            ) : (
+                              <ImageIcon className="w-6 h-6 mx-auto text-teal-600 opacity-75" />
+                            )}
+                            <p className="text-[11px] text-muted-theme leading-snug">
+                              Aperte <strong>Ctrl+V</strong> ou envie uma foto — o {aiName} digitaliza e você revisa ao lado!
+                            </p>
+                            <label className="cursor-pointer inline-block px-3.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold">
+                              Escolher Foto / Print
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  if (f) handleConvertImageToQuiz(f);
+                                  e.target.value = '';
+                                }}
+                              />
+                            </label>
+                          </>
                         )}
-                        <p className="text-xs text-muted-theme">
-                          Aperte <strong>Ctrl+V</strong> ou envie uma foto — o {aiName} digitaliza a questão e você revisa tudo antes de salvar!
-                        </p>
-                        <label className="cursor-pointer inline-block px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold">
-                          Escolher Foto / Print
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2">
+                        <div className="col-span-1">
+                          <label className="block text-[11px] font-bold text-muted-theme mb-1">
+                            Gabarito
+                          </label>
                           <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={(e) => {
-                              const f = e.target.files?.[0];
-                              if (f) handleConvertImageToQuiz(f);
-                              e.target.value = '';
-                            }}
+                            type="text"
+                            value={imgCorrectAnswer}
+                            onChange={(e) => setImgCorrectAnswer(e.target.value.toUpperCase())}
+                            placeholder="Ex: D"
+                            className="w-full rounded-xl subtle-surface border border-theme px-3 py-1.5 text-xs uppercase font-bold text-center"
                           />
-                        </label>
-                      </>
-                    )}
-                  </div>
+                        </div>
+                        <div className="col-span-1">
+                          <label className="block text-[11px] font-bold text-muted-theme mb-1">
+                            Errei (opc.)
+                          </label>
+                          <input
+                            type="text"
+                            value={imgPrevWrong}
+                            onChange={(e) => setImgPrevWrong(e.target.value.toUpperCase())}
+                            placeholder="Ex: B"
+                            className="w-full rounded-xl subtle-surface border border-theme px-3 py-1.5 text-xs uppercase font-bold text-center"
+                          />
+                        </div>
+                        <div className="col-span-1">
+                          <label className="block text-[11px] font-bold text-muted-theme mb-1">
+                            Banca / Ano
+                          </label>
+                          <input
+                            type="text"
+                            value={imgHeader}
+                            onChange={(e) => setImgHeader(e.target.value)}
+                            placeholder="FCC · 2024"
+                            className="w-full rounded-xl subtle-surface border border-theme px-2.5 py-1.5 text-xs"
+                          />
+                        </div>
+                      </div>
 
-                  {/* Campos editáveis (preenchidos pela digitalização ou manualmente) */}
-                  <div className="space-y-3">
-                    <div>
-                      <label className="block text-[11px] font-bold text-muted-theme mb-1">
-                        Cabeçalho / Banca (opcional)
-                      </label>
-                      <input
-                        type="text"
-                        value={imgHeader}
-                        onChange={(e) => setImgHeader(e.target.value)}
-                        placeholder="Ex: FCC · 2024 · TRT-MG · Técnico Judiciário"
-                        className="w-full rounded-xl subtle-surface border border-theme px-3.5 py-2 text-xs"
-                      />
+                      <div>
+                        <label className="block text-[11px] font-bold text-muted-theme mb-1">
+                          Comentário / Explicação (opcional)
+                        </label>
+                        <textarea
+                          rows={3}
+                          value={imgExplanation}
+                          onChange={(e) => setImgExplanation(e.target.value)}
+                          placeholder="Explicação do gabarito, artigo de lei ou súmula..."
+                          className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs leading-relaxed resize-y"
+                        />
+                      </div>
                     </div>
 
-                    <div>
-                      <label className="block text-[11px] font-bold text-muted-theme mb-1">
-                        Enunciado da questão *
-                      </label>
-                      <textarea
-                        rows={4}
-                        value={imgStatement}
-                        onChange={(e) => setImgStatement(e.target.value)}
-                        placeholder="O enunciado digitalizado aparecerá aqui para você revisar ou editar..."
-                        className="w-full rounded-xl subtle-surface border border-theme px-3.5 py-2.5 text-xs leading-relaxed resize-y"
-                      />
-                    </div>
-
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <label className="text-[11px] font-bold text-muted-theme">
-                          Alternativas
+                    {/* Coluna direita: Enunciado + Alternativas + Salvar */}
+                    <div className="lg:col-span-7 space-y-2.5">
+                      <div>
+                        <label className="block text-[11px] font-bold text-muted-theme mb-1">
+                          Enunciado da questão *
                         </label>
+                        <textarea
+                          rows={3}
+                          value={imgStatement}
+                          onChange={(e) => setImgStatement(e.target.value)}
+                          placeholder="O enunciado digitalizado aparecerá aqui para você revisar ou editar..."
+                          className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs leading-relaxed resize-y"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <label className="text-[11px] font-bold text-muted-theme">
+                            Alternativas
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setImgOptions((prev) => [
+                                ...prev,
+                                { letter: String.fromCharCode(65 + prev.length), text: '' },
+                              ])
+                            }
+                            className="text-[11px] font-bold text-teal-600 dark:text-teal-400 hover:underline"
+                          >
+                            + Alternativa
+                          </button>
+                        </div>
+                        <div className="space-y-1.5">
+                          {imgOptions.map((opt, idx) => (
+                            <div key={idx} className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                maxLength={2}
+                                value={opt.letter}
+                                onChange={(e) =>
+                                  setImgOptions((prev) =>
+                                    prev.map((item, j) =>
+                                      j === idx ? { ...item, letter: e.target.value.toUpperCase() } : item
+                                    )
+                                  )
+                                }
+                                className="w-9 text-center rounded-xl subtle-surface border border-theme px-1.5 py-1.5 text-xs font-bold uppercase"
+                              />
+                              <input
+                                type="text"
+                                value={opt.text}
+                                onChange={(e) =>
+                                  setImgOptions((prev) =>
+                                    prev.map((item, j) =>
+                                      j === idx ? { ...item, text: e.target.value } : item
+                                    )
+                                  )
+                                }
+                                placeholder={`Alternativa ${opt.letter || idx + 1}`}
+                                className="flex-1 rounded-xl subtle-surface border border-theme px-3 py-1.5 text-xs"
+                              />
+                              {imgOptions.length > 2 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setImgOptions((prev) => prev.filter((_, j) => j !== idx))
+                                  }
+                                  className="p-1 rounded-lg text-muted-theme hover:text-rose-500"
+                                  title="Remover alternativa"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end gap-2 pt-2 border-t border-theme">
                         <button
                           type="button"
-                          onClick={() =>
-                            setImgOptions((prev) => [
-                              ...prev,
-                              { letter: String.fromCharCode(65 + prev.length), text: '' },
-                            ])
-                          }
-                          className="text-[11px] font-bold text-teal-600 dark:text-teal-400 hover:underline"
+                          onClick={() => {
+                            resetImageDraft();
+                            setShowAddPanel(false);
+                          }}
+                          className="px-4 py-2 rounded-xl subtle-surface text-xs font-bold"
                         >
-                          + Alternativa
+                          Cancelar
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={converting || !imgStatement.trim()}
+                          className="px-5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white text-xs font-bold shadow-sm"
+                        >
+                          Salvar Questão
                         </button>
                       </div>
-                      <div className="space-y-1.5">
-                        {imgOptions.map((opt, idx) => (
-                          <div key={idx} className="flex items-center gap-2">
-                            <input
-                              type="text"
-                              maxLength={2}
-                              value={opt.letter}
-                              onChange={(e) =>
-                                setImgOptions((prev) =>
-                                  prev.map((item, j) =>
-                                    j === idx ? { ...item, letter: e.target.value.toUpperCase() } : item
-                                  )
-                                )
-                              }
-                              className="w-10 text-center rounded-xl subtle-surface border border-theme px-2 py-2 text-xs font-bold uppercase"
-                            />
-                            <input
-                              type="text"
-                              value={opt.text}
-                              onChange={(e) =>
-                                setImgOptions((prev) =>
-                                  prev.map((item, j) =>
-                                    j === idx ? { ...item, text: e.target.value } : item
-                                  )
-                                )
-                              }
-                              placeholder={`Texto da alternativa ${opt.letter || idx + 1}`}
-                              className="flex-1 rounded-xl subtle-surface border border-theme px-3 py-2 text-xs"
-                            />
-                            {imgOptions.length > 2 && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setImgOptions((prev) => prev.filter((_, j) => j !== idx))
-                                }
-                                className="p-1.5 rounded-lg text-muted-theme hover:text-rose-500"
-                                title="Remover alternativa"
-                              >
-                                <X className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
                     </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-bold text-muted-theme mb-1">
-                          Alternativa que errei (opcional)
-                        </label>
-                        <input
-                          type="text"
-                          value={imgPrevWrong}
-                          onChange={(e) => setImgPrevWrong(e.target.value.toUpperCase())}
-                          placeholder="Ex: C"
-                          className="w-full rounded-xl subtle-surface border border-theme px-3.5 py-2 text-xs uppercase font-bold"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold text-muted-theme mb-1">
-                          Gabarito correto
-                        </label>
-                        <input
-                          type="text"
-                          value={imgCorrectAnswer}
-                          onChange={(e) => setImgCorrectAnswer(e.target.value.toUpperCase())}
-                          placeholder="Ex: E"
-                          className="w-full rounded-xl subtle-surface border border-theme px-3.5 py-2 text-xs uppercase font-bold"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-bold text-muted-theme mb-1">
-                        Comentário / Explicação da questão (opcional)
-                      </label>
-                      <textarea
-                        rows={4}
-                        value={imgExplanation}
-                        onChange={(e) => setImgExplanation(e.target.value)}
-                        placeholder="Explicação do gabarito, artigo de lei ou súmula aplicável..."
-                        className="w-full rounded-xl subtle-surface border border-theme px-3.5 py-2.5 text-xs leading-relaxed resize-y"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex justify-end gap-2 pt-2 border-t border-theme">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        resetImageDraft();
-                        setShowAddPanel(false);
-                      }}
-                      className="px-4 py-2 rounded-xl subtle-surface text-xs font-bold"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={converting || !imgStatement.trim()}
-                      className="px-5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white text-xs font-bold shadow-sm"
-                    >
-                      Salvar Questão
-                    </button>
                   </div>
                 </form>
               )}
@@ -2510,7 +2514,7 @@ ${q.statement}`;
                 </button>
                 </div>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3">
                 {visibleScopeQuestions.map((q, i) => {
                   const qSub = subjects.find((s) => s.id === q.subject_id);
                   const qTopic = q.topic_id ? topics.find((t) => t.id === q.topic_id) : undefined;
