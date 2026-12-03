@@ -1495,6 +1495,19 @@ export default function LeiSecaPage() {
     if (!structuredPreview || structuredPreview.articles.length === 0) return;
     const now = Date.now();
     const nowIso = new Date().toISOString();
+
+    // Agrupa os artigos por TÍTULO (igual à CF/88!) mantendo CAPÍTULO e SEÇÃO como subtítulos internos
+    const groupsOrder: string[] = [];
+    const groupsMap = new Map<string, typeof structuredPreview.articles>();
+    for (const pa of structuredPreview.articles) {
+      const tKey = pa.titulo || `${structuredPreview.lawName} — Disposições Iniciais`;
+      if (!groupsMap.has(tKey)) {
+        groupsMap.set(tKey, []);
+        groupsOrder.push(tKey);
+      }
+      groupsMap.get(tKey)!.push(pa);
+    }
+
     const existingByKey = new Map<string, number>();
     articles.forEach((a, idx) => {
       if (a.articleKey) existingByKey.set(a.articleKey, idx);
@@ -1502,40 +1515,58 @@ export default function LeiSecaPage() {
 
     const nextArticles = [...articles];
     const newlyCreatedIds: string[] = [];
+    const toPrepend: LeiSecaArticle[] = [];
     let updatedCount = 0;
     let addedCount = 0;
 
-    const toPrepend: LeiSecaArticle[] = [];
-    for (let i = 0; i < structuredPreview.articles.length; i++) {
-      const pa = structuredPreview.articles[i];
-      const existingIdx = existingByKey.get(pa.articleKey);
+    for (let i = 0; i < groupsOrder.length; i++) {
+      const tituloLabel = groupsOrder[i];
+      const list = groupsMap.get(tituloLabel) || [];
+      if (list.length === 0) continue;
+
+      const groupKey = `${structuredPreview.lawName.toUpperCase()}::TITULO::${tituloLabel.toUpperCase()}`;
+
+      // Monta o rawText limpo com cabeçalhos de Capítulo/Seção + cada Artigo já normalizado e deduplicado
+      const chunks: string[] = [];
+      let lastCap = '';
+      let lastSec = '';
+      for (const art of list) {
+        if (art.capitulo && art.capitulo !== lastCap) {
+          chunks.push(art.capitulo);
+          lastCap = art.capitulo;
+          lastSec = '';
+        }
+        if (art.secao && art.secao !== lastSec) {
+          chunks.push(art.secao);
+          lastSec = art.secao;
+        }
+        chunks.push(art.rawText);
+      }
+      const combinedRawText = chunks.join('\n\n');
+
+      const existingIdx = existingByKey.get(groupKey);
       if (existingIdx !== undefined) {
         nextArticles[existingIdx] = {
           ...nextArticles[existingIdx],
-          lawName: pa.lawName,
-          title: pa.title,
-          rawText: pa.rawText,
-          titulo: pa.titulo,
-          capitulo: pa.capitulo,
-          secao: pa.secao,
-          status: pa.status,
+          lawName: structuredPreview.lawName,
+          title: tituloLabel,
+          rawText: combinedRawText,
+          titulo: tituloLabel,
           updatedAt: nowIso,
         };
         updatedCount++;
       } else {
-        const id = `ls-art-${now}-${i}`;
+        const id = `ls-tit-${now}-${i}`;
         newlyCreatedIds.push(id);
         toPrepend.push({
           id,
           subjectId: formSubjectId || '',
-          lawName: pa.lawName,
-          title: pa.title,
-          rawText: pa.rawText,
-          titulo: pa.titulo,
-          capitulo: pa.capitulo,
-          secao: pa.secao,
-          articleKey: pa.articleKey,
-          status: pa.status,
+          lawName: structuredPreview.lawName,
+          title: tituloLabel,
+          rawText: combinedRawText,
+          titulo: tituloLabel,
+          articleKey: groupKey,
+          status: 'vigente',
           note: '',
           studied: false,
           readCount: 0,
@@ -1557,7 +1588,7 @@ export default function LeiSecaPage() {
     setShowPdfModal(false);
     setSelectedLaw(structuredPreview.lawName);
     notify(
-      `${structuredPreview.lawName}: ${addedCount} artigo(s) importado(s)${updatedCount > 0 ? ` e ${updatedCount} atualizado(s)` : ''}!`,
+      `${structuredPreview.lawName}: ${addedCount} título(s) criado(s)${updatedCount > 0 ? ` e ${updatedCount} atualizado(s)` : ''} (${structuredPreview.articles.length} artigos)!`,
       'success'
     );
   }
@@ -2859,7 +2890,7 @@ export default function LeiSecaPage() {
                     onClick={confirmSaveStructuredPreview}
                     className="px-5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold shadow-sm"
                   >
-                    Confirmar e Salvar ({structuredPreview.articles.length} artigos)
+                    Confirmar e Salvar ({structuredPreview.countsByTitle.length} títulos · {structuredPreview.articles.length} arts.)
                   </button>
                 </div>
               </div>
