@@ -84,7 +84,7 @@ async function searchDeepSeekWeb(query: string, needContent = false, resultCount
         count: resultCount,
         need_content: needContent,
       }),
-      signal: AbortSignal.timeout(7000),
+      signal: AbortSignal.timeout(needContent ? 12000 : 8000),
     });
     if (!res.ok) return null;
     const data = await res.json();
@@ -877,23 +877,58 @@ Retorne SOMENTE JSON válido:
         }
       }
 
-      const isSumulaOrOj = /^(?:s[úu]mula|oj|orienta)/i.test(artClean);
-      const q = isSumulaOrOj
-        ? `${artClean} ${lawClean} texto oficial site:tst.jus.br OR site:stf.jus.br OR site:stj.jus.br`.trim()
-        : `${artClean} ${lawClean || 'Constituição Federal CLT'} site:planalto.gov.br OR texto oficial`.trim();
-      const webHits = await searchDeepSeekWeb(q, true, 4);
+      const isSumulaOrOj = /^(?:s[úu]mula|oj|orienta)/i.test(artClean) || /s[úu]mula|\boj\b/i.test(lawClean);
+      const combinedHint = `${artClean} ${lawClean}`.toUpperCase();
+      const detectedCourt = /\bTST\b|SDI-?1|SDI-?2|\bSDC\b/.test(combinedHint)
+        ? 'TST'
+        : /\bSTJ\b/.test(combinedHint)
+        ? 'STJ'
+        : /\bSTF\b|VINCULANTE/.test(combinedHint)
+        ? 'STF'
+        : '';
 
-      const prompt = `Você é um assistente jurídico brasileiro. Extraia/forneça o TEXTO OFICIAL LITERAL E COMPLETO do "${artClean}"${
+      let webHits: string | null = null;
+      if (isSumulaOrOj) {
+        // Busca estritamente no tribunal solicitado (NUNCA mistura TST com STJ ou STF!)
+        const courtSite =
+          detectedCourt === 'TST'
+            ? 'site:tst.jus.br'
+            : detectedCourt === 'STJ'
+            ? 'site:stj.jus.br'
+            : detectedCourt === 'STF'
+            ? 'site:stf.jus.br'
+            : '';
+        const exactQuery = `"${artClean}" ${detectedCourt || lawClean} enunciado oficial vigente`.trim();
+        const [hitGeneral, hitOfficial] = await Promise.all([
+          searchDeepSeekWeb(exactQuery, true, 4),
+          courtSite ? searchDeepSeekWeb(`"${artClean}" ${courtSite}`, false, 3) : Promise.resolve(null),
+        ]);
+        const merged = [hitGeneral, hitOfficial].filter(Boolean).join('\n\n');
+        webHits = merged || null;
+      } else {
+        const q = `${artClean} ${lawClean || 'Constituição Federal CLT'} site:planalto.gov.br OR texto oficial`.trim();
+        webHits = await searchDeepSeekWeb(q, true, 4);
+      }
+
+      const courtGuard = isSumulaOrOj
+        ? `\nVERIFICAÇÃO RIGOROSA DE TRIBUNAL E NÚMERO (OBRIGATÓRIO):
+- O aluno pediu EXATAMENTE: "${artClean}"${detectedCourt ? ` do tribunal ${detectedCourt}` : lawClean ? ` (${lawClean})` : ''}.
+- PROIBIDO retornar súmula de OUTRO tribunal (ex: jamais retornar STJ ou STF se o pedido for TST, e vice-versa).
+- PROIBIDO trocar o número da súmula ou colar texto de outra súmula com o rótulo "${artClean}" (ex: Súmula 418 do TST é sobre homologação de acordo, enquanto Súmula 414 do TST é sobre tutela provisória).
+- Confira o enunciado exato nas FONTES DA WEB abaixo. Se a súmula estiver CANCELADA, informe claramente "(CANCELADA)" no texto.${STRICT_LEGAL_ACCURACY_RULE}\n`
+        : '';
+
+      const prompt = `Você é um assistente jurídico brasileiro especialista em concursos (TRT/FCC). Extraia/forneça o TEXTO OFICIAL LITERAL E COMPLETO do "${artClean}"${
         lawClean ? ` da norma "${lawClean}"` : ''
-      } (incluindo caput, parágrafos, incisos e alíneas, formatando cada elemento em sua própria linha para leitura em Lei Seca).
-${ctxClean ? `\nCONTEXTO ONDE FOI CITADO:\n${ctxClean}\n` : ''}${webHits ? `\nFONTES DA WEB (Planalto/Oficiais):\n${webHits.slice(0, 6000)}\n` : ''}
+      } (incluindo caput, parágrafos, incisos e alíneas, formatando cada elemento em sua própria linha para leitura em Lei Seca).${courtGuard}
+${ctxClean ? `\nCONTEXTO ONDE FOI CITADO:\n${ctxClean}\n` : ''}${webHits ? `\nFONTES DA WEB (Oficiais/Verificadas):\n${webHits.slice(0, 7500)}\n` : ''}
 Retorne SOMENTE JSON válido neste formato:
 {
-  "lawName": "${lawClean || 'Norma identificada'}",
-  "title": "${artClean}${lawClean ? ` (${lawClean})` : ''}",
-  "rawText": "Art. ...\nI - ...\n§ 1º ..."
+  "lawName": "${lawClean || (detectedCourt ? `Súmulas ${detectedCourt}` : 'Norma identificada')}",
+  "title": "${artClean}${lawClean ? ` (${lawClean})` : detectedCourt ? ` (${detectedCourt})` : ''}",
+  "rawText": "Texto oficial literal..."
 }`;
-      const raw = await callGemini([{ text: prompt }], true, false, false);
+      const raw = await callGemini([{ text: prompt }], true, false, isSumulaOrOj);
       const data = extractJsonObject(raw);
       return NextResponse.json({ ok: true, data });
     }
