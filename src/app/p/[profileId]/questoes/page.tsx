@@ -1955,7 +1955,7 @@ ${q.statement}`;
             Voltar para todas as matérias
           </button>
 
-          <div className="card-surface rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="card-surface rounded-2xl p-4 flex flex-wrap items-center gap-x-5 gap-y-2.5">
             <div className="min-w-0">
               {selectedScope.type === 'topic' && activeSubject && (
                 <p className="text-xs font-semibold text-teal-600 mb-0.5">{activeSubject.name}</p>
@@ -2527,18 +2527,18 @@ ${q.statement}`;
             </div>
           ) : (
             <div className="space-y-3">
-              <div className="card-surface rounded-2xl p-3 flex flex-col sm:flex-row gap-2.5">
+              <div className="card-surface rounded-2xl p-2.5 flex flex-wrap items-center gap-2">
                 <input
                   value={scopeSearch}
                   onChange={(e) => setScopeSearch(e.target.value)}
-                  placeholder="Buscar por palavra no enunciado, banca ou comentário..."
-                  className="flex-1 rounded-xl subtle-surface border border-theme px-3.5 py-2 text-xs"
+                  placeholder="Buscar no enunciado, banca ou comentário..."
+                  className="flex-1 min-w-[180px] max-w-sm rounded-xl subtle-surface border border-theme px-3 py-1.5 text-xs"
                 />
                 {selectedScope && selectedScope.type !== 'topic' && (
                   <select
                     value={scopeTopicFilter}
                     onChange={(e) => setScopeTopicFilter(e.target.value)}
-                    className="rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-semibold sm:w-64"
+                    className="rounded-xl subtle-surface border border-theme px-3 py-1.5 text-xs font-semibold max-w-[230px]"
                   >
                     <option value="">Todos os tópicos</option>
                     {topics
@@ -2555,10 +2555,7 @@ ${q.statement}`;
                     <option value="NONE">Geral da matéria (sem tópico)</option>
                   </select>
                 )}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 flex-wrap">
+                <div className="flex items-center gap-1 flex-wrap">
                   {(
                     [
                       { id: 'unsolved', label: `Não resolvidas (${scopeQuestions.length - scopeSolvedCount})` },
@@ -2580,28 +2577,8 @@ ${q.statement}`;
                     </button>
                   ))}
                 </div>
-                <div className="flex justify-end gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next: Record<string, boolean> = {};
-                    scopeQuestions.forEach((q) => (next[q.id] = true));
-                    setCollapsedQ(next);
-                  }}
-                  className="px-3 py-1 rounded-xl subtle-surface text-[11px] font-semibold text-muted-theme hover:text-[var(--text-main)]"
-                >
-                  Recolher todas
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCollapsedQ({})}
-                  className="px-3 py-1 rounded-xl subtle-surface text-[11px] font-semibold text-muted-theme hover:text-[var(--text-main)]"
-                >
-                  Expandir todas
-                </button>
-                </div>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2.5">
                 {visibleScopeQuestions.map((q, i) => {
                   const qSub = subjects.find((s) => s.id === q.subject_id);
                   const qTopic = q.topic_id ? topics.find((t) => t.id === q.topic_id) : undefined;
@@ -2621,7 +2598,7 @@ ${q.statement}`;
                         }
                       }}
                       title="Clique para abrir, ler detalhes ou editar esta questão"
-                      className={`card-surface rounded-2xl p-4 flex flex-col justify-between gap-3 border transition hover:border-teal-500/55 cursor-pointer ${
+                      className={`card-surface rounded-2xl p-3.5 flex flex-col justify-between gap-2 border transition hover:border-teal-500/55 cursor-pointer ${
                         solvedInfo ? 'border-theme/60 opacity-85' : 'border-theme'
                       }`}
                     >

@@ -455,11 +455,11 @@ export default function CadernoErrosPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Caderno de Erros Inteligente</h1>
-          <p className="text-sm text-muted-theme">
-            Envie prints (Ctrl+V) para digitalizar automaticamente em questões interativas e refaça sem spoiler.
+          <h1 className="text-xl font-bold tracking-tight">Caderno de Erros Inteligente</h1>
+          <p className="text-xs text-muted-theme">
+            Envie prints (Ctrl+V) para digitalizar em questões interativas e refaça sem spoiler.
           </p>
         </div>
 
@@ -497,67 +497,33 @@ export default function CadernoErrosPage() {
         </div>
       </div>
 
-      <div className="flex items-center gap-2 flex-wrap">
-        <button
-          onClick={() => { setFilterSubject(''); setFilterTopic(''); }}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold ${
-            !filterSubject ? 'bg-teal-600 text-white shadow-sm' : 'card-surface'
-          }`}
-        >
-          Todas ({errors.length})
-        </button>
-        {subjects.map((s) => {
-          const cnt = errors.filter((e) => e.subject_id === s.id).length;
-          if (cnt === 0) return null;
-          return (
-            <button
-              key={s.id}
-              onClick={() => { setFilterSubject(s.id); setFilterTopic(''); }}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold ${
-                filterSubject === s.id ? 'bg-teal-600 text-white shadow-sm' : 'card-surface'
-              }`}
-            >
-              {s.name} ({cnt})
-            </button>
-          );
-        })}
-        {visibleErrors.length > 0 && (
-          <div className="ml-auto flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setCollapsedByCard({})}
-              className="px-3 py-1.5 rounded-xl subtle-surface text-xs font-semibold text-muted-theme hover:text-[var(--text-main)]"
-            >
-              Recolher todas
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const next: Record<string, boolean> = {};
-                visibleErrors.forEach((e) => (next[e.id] = false));
-                setCollapsedByCard(next);
-              }}
-              className="px-3 py-1.5 rounded-xl subtle-surface text-xs font-semibold text-muted-theme hover:text-[var(--text-main)]"
-            >
-              Expandir todas
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* Filtros de Tópico e Busca no Caderno de Erros */}
+      {/* Barra única compacta: Matéria (select) + Tópico (select) + Busca + Ações */}
       {errors.length > 0 && (
-        <div className="card-surface rounded-2xl p-3 flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center">
-          <input
-            value={filterSearch}
-            onChange={(e) => setFilterSearch(e.target.value)}
-            placeholder="Buscar questão, assunto, regra de ouro ou causa..."
-            className="flex-1 rounded-xl subtle-surface border border-theme px-3.5 py-2 text-xs"
-          />
+        <div className="card-surface rounded-2xl p-2.5 flex flex-wrap items-center gap-2">
+          <select
+            value={filterSubject}
+            onChange={(e) => {
+              setFilterSubject(e.target.value);
+              setFilterTopic('');
+            }}
+            className="rounded-xl subtle-surface border border-theme px-3 py-1.5 text-xs font-semibold max-w-[230px]"
+          >
+            <option value="">Todas as matérias ({errors.length})</option>
+            {subjects.map((s) => {
+              const cnt = errors.filter((e) => e.subject_id === s.id).length;
+              if (cnt === 0) return null;
+              return (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({cnt})
+                </option>
+              );
+            })}
+          </select>
+
           <select
             value={filterTopic}
             onChange={(e) => setFilterTopic(e.target.value)}
-            className="rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-semibold sm:w-72"
+            className="rounded-xl subtle-surface border border-theme px-3 py-1.5 text-xs font-semibold max-w-[230px]"
           >
             <option value="">Todos os tópicos ({visibleErrors.length})</option>
             {topics
@@ -577,14 +543,45 @@ export default function CadernoErrosPage() {
               <option value="NONE">Sem tópico específico</option>
             )}
           </select>
-          {(filterTopic || filterSearch) && visibleErrors.length > 0 && (
+
+          <input
+            value={filterSearch}
+            onChange={(e) => setFilterSearch(e.target.value)}
+            placeholder="Buscar questão, assunto ou causa..."
+            className="flex-1 min-w-[180px] max-w-sm rounded-xl subtle-surface border border-theme px-3 py-1.5 text-xs"
+          />
+
+          {(filterSubject || filterTopic || filterSearch) && visibleErrors.length > 0 && (
             <button
               type="button"
               onClick={() => startDrill(visibleErrors, 'Caderno de Erros — Filtro atual')}
-              className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold shrink-0"
+              className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold shrink-0"
             >
-              Resolver Filtradas ({visibleErrors.length})
+              Resolver ({visibleErrors.length})
             </button>
+          )}
+
+          {visibleErrors.length > 0 && (
+            <div className="flex items-center gap-1 ml-auto">
+              <button
+                type="button"
+                onClick={() => setCollapsedByCard({})}
+                className="px-2.5 py-1.5 rounded-xl subtle-surface text-[11px] font-semibold text-muted-theme hover:text-[var(--text-main)]"
+              >
+                Recolher
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next: Record<string, boolean> = {};
+                  visibleErrors.forEach((e) => (next[e.id] = false));
+                  setCollapsedByCard(next);
+                }}
+                className="px-2.5 py-1.5 rounded-xl subtle-surface text-[11px] font-semibold text-muted-theme hover:text-[var(--text-main)]"
+              >
+                Expandir
+              </button>
+            </div>
           )}
         </div>
       )}
@@ -596,7 +593,7 @@ export default function CadernoErrosPage() {
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2.5">
           {visibleErrors.map((entry, errIdx) => {
             const sub = subjects.find((s) => s.id === entry.subject_id);
             const topicObj = topics.find((t) => t.id === entry.topic_id);
@@ -620,8 +617,8 @@ export default function CadernoErrosPage() {
                 key={entry.id}
                 className={`card-surface rounded-2xl border border-theme transition ${
                   isCollapsed
-                    ? 'p-4 flex flex-col justify-between gap-2.5 hover:border-teal-500/45'
-                    : 'md:col-span-2 xl:col-span-3 2xl:col-span-4 p-4 sm:p-5 space-y-3'
+                    ? 'p-3.5 flex flex-col justify-between gap-2 hover:border-teal-500/45'
+                    : 'sm:col-span-2 lg:col-span-3 xl:col-span-4 2xl:col-span-5 p-4 sm:p-5 space-y-3'
                 }`}
               >
                 <div className={`flex items-center justify-between gap-2 ${isCollapsed ? '' : 'border-b border-theme/60 pb-3'}`}>
@@ -661,7 +658,7 @@ export default function CadernoErrosPage() {
                         </>
                       )}
                     </span>
-                    {entry.error_cause && (
+                    {!isCollapsed && entry.error_cause && (
                       <span className="text-[10px] px-2 py-0.5 rounded-full subtle-surface text-muted-theme font-medium">
                         {entry.error_cause}
                       </span>
@@ -785,11 +782,11 @@ export default function CadernoErrosPage() {
                       onClick={() =>
                         setCollapsedByCard((prev) => ({ ...prev, [entry.id]: false }))
                       }
-                      className="text-xs text-[var(--text-main)]/90 line-clamp-3 leading-relaxed cursor-pointer hover:text-teal-500 transition flex-1"
+                      className="text-[12.5px] text-[var(--text-main)] line-clamp-3 leading-snug cursor-pointer hover:text-teal-500 transition flex-1"
                     >
                       {dq?.statement || entry.question_text || 'Questão em imagem (clique para expandir)'}
                     </p>
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-theme/60">
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-theme/50">
                       <span className="text-[11px] text-muted-theme">
                         {dq?.options?.length ? `${dq.options.length} alt.` : imgUrl ? 'Imagem' : 'Texto'}
                       </span>
@@ -798,7 +795,7 @@ export default function CadernoErrosPage() {
                         onClick={() =>
                           setCollapsedByCard((prev) => ({ ...prev, [entry.id]: false }))
                         }
-                        className="px-3.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold transition shadow-sm"
+                        className="px-3 py-1 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold transition shadow-sm"
                       >
                         Resolver
                       </button>

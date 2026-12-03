@@ -499,7 +499,7 @@ export default function DicionarioPage() {
   return (
     <div className="space-y-6 max-w-4xl mx-auto">
       {/* Cabeçalho + Botões de Praticar e Adicionar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5">
         <div>
           <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
             <BookA className="w-6 h-6 text-teal-600" />

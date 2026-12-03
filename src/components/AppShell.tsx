@@ -1,5 +1,7 @@
 'use client';
 
+import { APP_VERSION } from '@/lib/appVersion';
+
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -896,8 +898,8 @@ export function AppShell({
           })}
         </nav>
 
-        {!compact && (
-          <div className="p-3.5 border-t border-theme">
+        {!compact ? (
+          <div className="p-3.5 border-t border-theme space-y-2">
             <div className="flex items-center gap-2.5 text-xs">
               <Palette className="w-4 h-4 text-muted-theme shrink-0" />
               <select
@@ -912,6 +914,15 @@ export function AppShell({
                 ))}
               </select>
             </div>
+            <p className="text-center text-[10px] font-mono text-muted-theme/70 select-none">
+              StudyFlow Pro · {APP_VERSION}
+            </p>
+          </div>
+        ) : (
+          <div className="py-2 border-t border-theme text-center">
+            <span className="text-[9px] font-mono text-muted-theme/70 select-none">
+              {APP_VERSION}
+            </span>
           </div>
         )}
       </div>
