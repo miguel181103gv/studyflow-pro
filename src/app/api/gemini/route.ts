@@ -1569,6 +1569,97 @@ Retorne SOMENTE JSON válido:
       });
     }
 
+    if (action === 'verify_fix_explanation') {
+      const {
+        statement = '',
+        correctAnswer = '',
+        optionsText = '',
+        currentExplanation = '',
+        subjectName = '',
+      } = body;
+
+      // Extrai súmulas/OJs citadas na explicação atual para checar na internet uma por uma
+      const citedMatches = Array.from(
+        String(currentExplanation || '').matchAll(
+          /(?:S[úu]mula(?:\s+Vinculante)?|OJ|Orienta[çc][ãa]o\s+Jurisprudencial)[^.,;\n]{0,45}/gi
+        )
+      )
+        .map((m) => m[0].trim())
+        .slice(0, 3);
+
+      const webChunks: string[] = [];
+      for (const ref of citedMatches) {
+        const hit = await searchDeepSeekWeb(`${ref} texto oficial vigente`, false, 3);
+        if (hit) webChunks.push(`VERIFICAÇÃO WEB DE "${ref}":\n${hit.slice(0, 1400)}`);
+      }
+      const topicHit = await searchDeepSeekWeb(
+        `${subjectName} ${String(statement || '').slice(0, 120)} súmula artigo CLT CF vigente`,
+        false,
+        3
+      );
+      if (topicHit) {
+        webChunks.push(`REFERÊNCIA WEB DO TEMA:\n${topicHit.slice(0, 1400)}`);
+      }
+
+      const webBlock =
+        webChunks.length > 0
+          ? `\nRESULTADOS REAIS DA INTERNET (USE PARA AUDITAR E CORRIGIR QUALQUER SÚMULA/OJ/ARTIGO ERRADO OU CANCELADO):\n${webChunks.join('\n\n')}\n`
+          : '';
+
+      const prompt = `Você é um auditor jurídico rigoroso de concursos públicos (TRT/FCC).
+O aluno apontou que a explicação atual de uma questão pode conter Súmula, OJ ou Artigo ERRADO, trocado ou cancelado.
+
+MATÉRIA: ${subjectName || 'Direito'}
+ENUNCIADO DA QUESTÃO:
+${String(statement || '').slice(0, 2000)}
+${optionsText ? `\nALTERNATIVAS:\n${String(optionsText).slice(0, 1500)}` : ''}
+GABARITO: ${correctAnswer || '(não informado)'}
+
+EXPLICAÇÃO ATUAL (SUSPEITA DE ERRO):
+${String(currentExplanation || '(vazia)').slice(0, 2000)}
+${webBlock}
+TAREFA:
+1. Verifique CADA Súmula, OJ e Artigo citado na explicação atual contra os resultados reais da web e seu conhecimento jurídico.
+2. Se uma Súmula/OJ citada tratar de OUTRO assunto (ex: citar Súmula 425 do TST para arquivamento, quando ela trata de jus postulandi) ou estiver CANCELADA/REVOGADA, REMOVA ou SUBSTITUA imediatamente pelo fundamento legal/jurisprudencial CORRETO e VIGENTE.
+3. Reescreva a explicação de forma clara, direta e 100% precisa (2 a 5 frases). Não deixe rascunhos, dúvidas nem comentários meta sobre a auditoria no texto final — entregue apenas a explicação jurídica corrigida pronta para o aluno estudar.
+${STRICT_LEGAL_ACCURACY_RULE}
+
+Retorne APENAS o texto da explicação corrigida (sem JSON, sem markdown excessivo).`;
+
+      const fixed = await callGemini([{ text: prompt }], false, false, true);
+      return NextResponse.json({
+        ok: true,
+        data: { explanation: String(fixed || '').trim() },
+      });
+    }
+
+    if (action === 'parse_questions_text') {
+      const { text = '', subjectName = '' } = body;
+      const rawInput = String(text || '').trim();
+      if (!rawInput) {
+        return NextResponse.json({ ok: false, error: 'Cole o texto das questões.' }, { status: 400 });
+      }
+      const prompt = `Extraia e organize TODAS as questões presentes no texto colado abaixo${subjectName ? ` (matéria: "${subjectName}")` : ''}.
+Regras obrigatórias:
+1. Identifique exatamente quantas questões existem no texto.
+2. Preserve fielmente o enunciado e as alternativas de cada questão, sem resumir nem alterar o sentido.
+3. Identifique o gabarito (correct_answer: letra A, B, C, D, E ou C/E para Certo/Errado) se constar no texto (ou deixe "" se não houver).
+4. Extraia o comentário/explicação (explanation) se constar no texto (ou deixe "" se não houver).
+5. Separe cabeçalho/banca/ano em "header" quando aparecer (ex: "FCC · 2024 · TRT-MG"), ou deixe "".
+
+Texto colado:
+"""
+${rawInput.slice(0, 24000)}
+"""
+
+Retorne APENAS JSON válido no formato:
+{"questions":[{"header":"","statement":"...","options":[{"letter":"A","text":"..."}],"correct_answer":"A","explanation":""}]}`;
+
+      const raw = await callGemini([{ text: prompt }], true, false, false);
+      const data = extractJsonObject(raw);
+      return NextResponse.json({ ok: true, data });
+    }
+
     if (action === 'fetch_board_style') {
       const { board = '', profileName = '', subjectName = '' } = body;
       const q = [board, profileName, subjectName, 'questão comentada concurso'].filter(Boolean).join(' ');

@@ -432,8 +432,19 @@ export default function CadernoErrosPage() {
     if (filterTopic) {
       if (filterTopic === 'NONE') {
         if (e.topic_id) return false;
-      } else if (e.topic_id !== filterTopic) {
-        return false;
+      } else {
+        const subTopics = topics.filter((t) => t.subject_id === e.subject_id);
+        const groups: { parentId: string; childIds: string[] }[] = [];
+        for (const tp of subTopics) {
+          if (/^\s*↳/.test(tp.title) && groups.length > 0) {
+            groups[groups.length - 1].childIds.push(tp.id);
+          } else {
+            groups.push({ parentId: tp.id, childIds: [] });
+          }
+        }
+        const matched = groups.find((g) => g.parentId === filterTopic);
+        const allowed = matched ? new Set([matched.parentId, ...matched.childIds]) : new Set([filterTopic]);
+        if (!e.topic_id || !allowed.has(e.topic_id)) return false;
       }
     }
     const q = filterSearch.trim().toLowerCase();

@@ -515,6 +515,10 @@ export default function QuestoesPage() {
   const [imgExplanation, setImgExplanation] = useState('');
   const [imgAlreadyDone, setImgAlreadyDone] = useState(false);
   const [textAlreadyDone, setTextAlreadyDone] = useState(false);
+  const [parsingTextAi, setParsingTextAi] = useState(false);
+  const [aiParsedTextQuestions, setAiParsedTextQuestions] = useState<
+    { header?: string; statement: string; options: QuizOption[]; correct_answer?: string; explanation?: string }[] | null
+  >(null);
 
   // Modal de edição de questão já salva
   const [editingQuestion, setEditingQuestion] = useState<BankQuestion | null>(null);
@@ -575,10 +579,17 @@ export default function QuestoesPage() {
   const [quizEliminated, setQuizEliminated] = useState<string[]>([]);
   const [quizAnswered, setQuizAnswered] = useState(false);
   const [quizShowPrevWrong, setQuizShowPrevWrong] = useState(false);
+  const [editingQuizExp, setEditingQuizExp] = useState(false);
+  const [quizExpDraft, setQuizExpDraft] = useState('');
+  const [auditingQuizExp, setAuditingQuizExp] = useState(false);
+  const [savingQuizExp, setSavingQuizExp] = useState(false);
   const [quizHits, setQuizHits] = useState(0);
   const [quizMisses, setQuizMisses] = useState(0);
   const [quizRedos, setQuizRedos] = useState(0);
   const [quizDone, setQuizDone] = useState(false);
+  const [quizStateByIdx, setQuizStateByIdx] = useState<
+    Record<number, { picked: string; eliminated: string[]; answered: boolean }>
+  >({});
 
   // Registro manual de questões feitas fora do app
   const [showManualModal, setShowManualModal] = useState(false);
@@ -1054,10 +1065,65 @@ export default function QuestoesPage() {
     });
   }
 
-  const parsedPreviewQuestions = useMemo(
-    () => (rawTextInput.trim() ? parseLocalTextQuestions(rawTextInput) : []),
-    [rawTextInput]
-  );
+  const parsedPreviewQuestions = useMemo(() => {
+    if (aiParsedTextQuestions && aiParsedTextQuestions.length > 0) {
+      return aiParsedTextQuestions;
+    }
+    return rawTextInput.trim() ? parseLocalTextQuestions(rawTextInput) : [];
+  }, [rawTextInput, aiParsedTextQuestions]);
+
+  async function handleFormatTextWithAi() {
+    if (!rawTextInput.trim()) return;
+    setParsingTextAi(true);
+    try {
+      const res = await fetch('/api/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'parse_questions_text',
+          text: rawTextInput,
+          subjectName: effectiveSubject?.name || '',
+        }),
+      });
+      const json = await res.json();
+      const list = Array.isArray(json?.data?.questions) ? json.data.questions : [];
+      if (!res.ok || !json.ok || list.length === 0) {
+        throw new Error(json?.error || 'Não foi possível identificar questões nesse texto.');
+      }
+      const normalized = list
+        .filter((q: { statement?: string }) => q?.statement)
+        .map(
+          (q: {
+            header?: string;
+            statement: string;
+            options?: { letter?: string; text?: string }[];
+            correct_answer?: string;
+            explanation?: string;
+          }) => ({
+            header: String(q.header || '').trim(),
+            statement: String(q.statement || '').trim(),
+            options: Array.isArray(q.options)
+              ? q.options.map((o, idx) => ({
+                  letter: String(o.letter || String.fromCharCode(65 + idx)).trim().toUpperCase(),
+                  text: String(o.text || '').trim(),
+                }))
+              : [],
+            correct_answer: String(q.correct_answer || '').trim().toUpperCase(),
+            explanation: String(q.explanation || '').trim(),
+          })
+        );
+      setAiParsedTextQuestions(normalized);
+      setManualAnswers({});
+      notify(
+        `${aiName} identificou ${plural(normalized.length, 'questão', 'questões')} com enunciados, gabaritos e explicações!`,
+        'success'
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Erro ao formatar texto com IA.', 'error');
+    } finally {
+      setParsingTextAi(false);
+    }
+  }
 
   const textImportDuplicates = useMemo(() => {
     const dupIdx = new Set<number>();
@@ -1086,10 +1152,10 @@ export default function QuestoesPage() {
   }, [parsedPreviewQuestions, questions]);
 
   function saveTextQuestions(skipDuplicates: boolean) {
-    if (!rawTextInput.trim() || !effectiveSubjectId) return;
-    const list = parseLocalTextQuestions(rawTextInput);
+    if (!effectiveSubjectId) return;
+    const list = parsedPreviewQuestions;
     if (list.length === 0) {
-      notify('Não consegui identificar o enunciado e as alternativas. Confira o formato do texto.', 'error');
+      notify('Nenhuma questão identificada ainda. Clique em "Formatar com DeepSeek" ou confira o texto.', 'error');
       return;
     }
 
@@ -1118,6 +1184,7 @@ export default function QuestoesPage() {
     saveLastQuestionTarget(effectiveSubjectId, targetTopicId || null);
     saveBank([...created, ...questions]);
     setRawTextInput('');
+    setAiParsedTextQuestions(null);
     setManualAnswers({});
     setTextAlreadyDone(false);
     setShowAddPanel(false);
@@ -1408,16 +1475,95 @@ export default function QuestoesPage() {
     }
   }
 
+  async function handleAuditQuizExplanation() {
+    if (!currentQ) return;
+    setAuditingQuizExp(true);
+    try {
+      const optsText = currentQ.options.map((o) => `${o.letter}) ${o.text}`).join('\n');
+      const res = await fetch('/api/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'verify_fix_explanation',
+          statement: currentQ.statement,
+          correctAnswer: currentQ.correct_answer,
+          optionsText: optsText,
+          currentExplanation: quizExpDraft || currentQ.explanation || '',
+          subjectName: subjects.find((s) => s.id === currentQ.subject_id)?.name || '',
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok || !json.data?.explanation) {
+        throw new Error(json?.error || 'Não foi possível auditar a explicação agora.');
+      }
+      setQuizExpDraft(String(json.data.explanation).trim());
+      notify('Explicação auditada com busca na web! Confira e clique em Salvar correção.', 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Erro ao auditar explicação.', 'error');
+    } finally {
+      setAuditingQuizExp(false);
+    }
+  }
+
+  async function handleSaveQuizExplanation() {
+    if (!currentQ) return;
+    const cleanExp = quizExpDraft.trim();
+    setSavingQuizExp(true);
+    try {
+      if (currentQ.id.startsWith('err-')) {
+        const errId = currentQ.id.slice(4);
+        await updateErrorEntry(errId, { explanation: cleanExp });
+      } else {
+        saveBank(
+          questions.map((item) =>
+            item.id === currentQ.id ? { ...item, explanation: cleanExp } : item
+          )
+        );
+      }
+      setQuizQueue((prev) =>
+        prev.map((item) =>
+          item.id === currentQ.id ? { ...item, explanation: cleanExp } : item
+        )
+      );
+      setEditingQuizExp(false);
+      notify('Explicação corrigida e salva!', 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Erro ao salvar correção.', 'error');
+    } finally {
+      setSavingQuizExp(false);
+    }
+  }
+
+  function goToQuizStep(targetIdx: number) {
+    if (targetIdx < 0 || targetIdx >= quizQueue.length) return;
+    setQuizStateByIdx((prev) => {
+      const savedCurrent = {
+        ...prev,
+        [quizIdx]: { picked: quizPicked, eliminated: quizEliminated, answered: quizAnswered },
+      };
+      const targetState = savedCurrent[targetIdx];
+      setQuizPicked(targetState?.picked || '');
+      setQuizEliminated(targetState?.eliminated || []);
+      setQuizAnswered(Boolean(targetState?.answered));
+      setQuizShowPrevWrong(false);
+      setEditingQuizExp(false);
+      setQuizIdx(targetIdx);
+      return savedCurrent;
+    });
+  }
+
   function startQuiz(pool: BankQuestion[], title: string) {
     if (pool.length === 0) return;
     const shuffled = [...pool].sort(() => Math.random() - 0.5);
     setQuizTitle(title);
     setQuizQueue(shuffled);
     setQuizIdx(0);
+    setQuizStateByIdx({});
     setQuizPicked('');
     setQuizEliminated([]);
     setQuizAnswered(false);
     setQuizShowPrevWrong(false);
+    setEditingQuizExp(false);
     setQuizHits(0);
     setQuizMisses(0);
     setQuizRedos(0);
@@ -2227,6 +2373,7 @@ ${q.statement}`;
                     value={rawTextInput}
                     onChange={(e) => {
                       setRawTextInput(e.target.value);
+                      setAiParsedTextQuestions(null);
                       setManualAnswers({});
                     }}
                     placeholder={'Cole aqui uma ou várias questões em texto (100% instantâneo, sem usar Gemini!):\n\nEnunciado da questão...\nA) Primeira alternativa\nB) Segunda alternativa\nC) Terceira alternativa\nD) Quarta alternativa\nGabarito: B (opcional)'}
@@ -2245,6 +2392,11 @@ ${q.statement}`;
                             <p className="font-semibold leading-snug line-clamp-2">
                               {idx + 1}. {pq.statement}
                             </p>
+                            {pq.explanation && (
+                              <p className="text-[11px] text-muted-theme line-clamp-1">
+                                Explicação: {pq.explanation}
+                              </p>
+                            )}
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="text-[10px] font-bold text-muted-theme">
                                 Gabarito:
@@ -2287,37 +2439,63 @@ ${q.statement}`;
                     />
                   )}
 
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <p className="text-[11px] text-muted-theme">
-                      Formatação 100% local e instantânea — não usa cota do Gemini.
-                    </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-theme/60">
                     <div className="flex flex-wrap items-center gap-2">
-                      {textImportDuplicates.matches.length > 0 &&
-                        parsedPreviewQuestions.length > textImportDuplicates.dupIdx.size && (
-                          <button
-                            type="button"
-                            onClick={() => saveTextQuestions(true)}
-                            className="px-3 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold"
-                          >
-                            Ignorar parecidas ({parsedPreviewQuestions.length - textImportDuplicates.dupIdx.size} novas)
-                          </button>
+                      <button
+                        type="button"
+                        disabled={parsingTextAi || !rawTextInput.trim()}
+                        onClick={() => void handleFormatTextWithAi()}
+                        className="px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm"
+                      >
+                        {parsingTextAi ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="w-3.5 h-3.5" />
                         )}
-                      <label className="inline-flex items-center gap-2 text-xs font-semibold text-muted-theme cursor-pointer select-none mr-auto">
+                        {parsingTextAi ? `Formatando com ${aiName}...` : `Formatar com ${aiName}`}
+                      </button>
+
+                      <label className="inline-flex items-center gap-2 text-xs font-semibold text-muted-theme cursor-pointer select-none">
                         <input
                           type="checkbox"
                           checked={textAlreadyDone}
                           onChange={(e) => setTextAlreadyDone(e.target.checked)}
                           className="rounded border-theme accent-teal-600 w-4 h-4"
                         />
-                        Já realizada(s) — não contar nas estatísticas
+                        Já realizada(s)
                       </label>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 ml-auto">
+                      {textImportDuplicates.matches.length > 0 &&
+                        parsedPreviewQuestions.length > textImportDuplicates.dupIdx.size && (
+                          <button
+                            type="button"
+                            onClick={() => saveTextQuestions(true)}
+                            className="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold"
+                          >
+                            Ignorar parecidas ({parsedPreviewQuestions.length - textImportDuplicates.dupIdx.size} novas)
+                          </button>
+                        )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRawTextInput('');
+                          setAiParsedTextQuestions(null);
+                          setManualAnswers({});
+                          setShowAddPanel(false);
+                        }}
+                        className="px-3.5 py-2 rounded-xl subtle-surface text-xs font-bold"
+                      >
+                        Cancelar
+                      </button>
                       <button
                         type="submit"
-                        disabled={parsedPreviewQuestions.length === 0}
-                        className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                        disabled={parsedPreviewQuestions.length === 0 || parsingTextAi}
+                        className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
                       >
                         <CheckCircle2 className="w-4 h-4" />
-                        Salvar {parsedPreviewQuestions.length > 0 ? parsedPreviewQuestions.length : ''} no Quiz (Instantâneo)
+                        Salvar {parsedPreviewQuestions.length > 0 ? parsedPreviewQuestions.length : ''} no Quiz
                       </button>
                     </div>
                   </div>
@@ -2952,23 +3130,87 @@ ${q.statement}`;
 
                 {quizAnswered && (
                   <div className="rounded-2xl subtle-surface p-4 space-y-2.5 text-xs text-muted-theme leading-relaxed whitespace-pre-wrap animate-fade-in-up">
-                    {currentQ.explanation && <DictionaryText text={currentQ.explanation} />}
-                    <div className="flex flex-wrap gap-2">
-                      <ExplainForChildButton
-                        mode="statement"
-                        content={currentQ.statement}
-                        context={`${currentQSub?.name || ''} ${currentQ.header || ''}`.trim()}
-                        compact
-                      />
-                      {currentQ.explanation && (
-                        <ExplainForChildButton
-                          title={currentQTopic?.title || currentQSub?.name || 'Questão'}
-                          content={`Enunciado: ${currentQ.statement}\n\nExplicação: ${currentQ.explanation}`}
-                          context={currentQSub?.name || ''}
-                          compact
+                    {!editingQuizExp ? (
+                      <>
+                        {currentQ.explanation && <DictionaryText text={currentQ.explanation} />}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <ExplainForChildButton
+                            mode="statement"
+                            content={currentQ.statement}
+                            context={`${currentQSub?.name || ''} ${currentQ.header || ''}`.trim()}
+                            compact
+                          />
+                          {currentQ.explanation && (
+                            <ExplainForChildButton
+                              title={currentQTopic?.title || currentQSub?.name || 'Questão'}
+                              content={`Enunciado: ${currentQ.statement}\n\nExplicação: ${currentQ.explanation}`}
+                              context={currentQSub?.name || ''}
+                              compact
+                            />
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setQuizExpDraft(currentQ.explanation || '');
+                              setEditingQuizExp(true);
+                            }}
+                            className="px-2.5 py-1.5 rounded-xl border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 text-[11px] font-bold inline-flex items-center gap-1.5 transition"
+                            title="Editar manualmente ou auditar súmulas/artigos na internet com DeepSeek"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            Corrigir explicação
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] font-extrabold text-[var(--text-main)]">
+                            Corrigir explicação (edite manualmente ou audite súmulas na web)
+                          </span>
+                          <button
+                            type="button"
+                            disabled={auditingQuizExp}
+                            onClick={() => void handleAuditQuizExplanation()}
+                            className="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center gap-1.5 shadow-sm"
+                          >
+                            {auditingQuizExp ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Sparkles className="w-3 h-3" />
+                            )}
+                            {auditingQuizExp
+                              ? 'Auditando súmulas na web...'
+                              : `Auditar e corrigir com ${aiName} (Web)`}
+                          </button>
+                        </div>
+                        <textarea
+                          rows={4}
+                          value={quizExpDraft}
+                          onChange={(e) => setQuizExpDraft(e.target.value)}
+                          placeholder="Escreva ou ajuste a explicação correta..."
+                          className="w-full rounded-xl card-surface border border-theme px-3 py-2 text-xs text-[var(--text-main)] leading-relaxed resize-y"
                         />
-                      )}
-                    </div>
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingQuizExp(false)}
+                            className="px-3 py-1.5 rounded-xl card-surface border border-theme text-[11px] font-bold"
+                          >
+                            Cancelar
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingQuizExp}
+                            onClick={() => void handleSaveQuizExplanation()}
+                            className="px-3.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white text-[11px] font-bold inline-flex items-center gap-1"
+                          >
+                            {savingQuizExp && <Loader2 className="w-3 h-3 animate-spin" />}
+                            Salvar correção
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -2992,63 +3234,88 @@ ${q.statement}`;
                     <span />
                   )}
 
-                  {!quizAnswered ? (
-                    <button
-                      type="button"
-                      disabled={!quizPicked}
-                      onClick={() => {
-                        setQuizAnswered(true);
-                        if (!currentQCorrect) return;
-                        const alreadySolved = Boolean(getSolvedInfo(currentQ));
-                        const hit = quizPicked === currentQCorrect;
-                        markQuestionSolved(currentQ.id, hit);
-                        if (alreadySolved) {
-                          setQuizRedos((r) => r + 1);
-                          if (quizIdx + 1 >= quizQueue.length && quizSessionResults.length > 0) {
-                            void flushQuizResultsToStats(quizSessionResults);
-                          }
-                        } else {
-                          const nextRes = [
-                            ...quizSessionResults,
-                            { subject_id: currentQ.subject_id, topic_id: currentQ.topic_id, hit },
-                          ];
-                          setQuizSessionResults(nextRes);
+                  <div className="flex flex-wrap items-center gap-2 ml-auto">
+                    {quizIdx > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => goToQuizStep(quizIdx - 1)}
+                        className="px-3.5 py-2.5 rounded-xl subtle-surface border border-theme hover:border-teal-500/50 text-xs font-bold inline-flex items-center gap-1"
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5" />
+                        Anterior
+                      </button>
+                    )}
+
+                    {!quizAnswered ? (
+                      <>
+                        {quizIdx + 1 < quizQueue.length && (
+                          <button
+                            type="button"
+                            onClick={() => goToQuizStep(quizIdx + 1)}
+                            className="px-3.5 py-2.5 rounded-xl subtle-surface border border-theme hover:border-teal-500/50 text-xs font-bold inline-flex items-center gap-1"
+                          >
+                            Pular
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={!quizPicked}
+                          onClick={() => {
+                            setQuizAnswered(true);
+                            setQuizStateByIdx((prev) => ({
+                              ...prev,
+                              [quizIdx]: { picked: quizPicked, eliminated: quizEliminated, answered: true },
+                            }));
+                            if (!currentQCorrect) return;
+                            const alreadySolved = Boolean(getSolvedInfo(currentQ));
+                            const hit = quizPicked === currentQCorrect;
+                            markQuestionSolved(currentQ.id, hit);
+                            if (alreadySolved) {
+                              setQuizRedos((r) => r + 1);
+                              if (quizIdx + 1 >= quizQueue.length && quizSessionResults.length > 0) {
+                                void flushQuizResultsToStats(quizSessionResults);
+                              }
+                            } else {
+                              const nextRes = [
+                                ...quizSessionResults,
+                                { subject_id: currentQ.subject_id, topic_id: currentQ.topic_id, hit },
+                              ];
+                              setQuizSessionResults(nextRes);
+                              if (quizIdx + 1 >= quizQueue.length) {
+                                void flushQuizResultsToStats(nextRes);
+                              }
+                              if (hit) {
+                                setQuizHits((h) => h + 1);
+                              } else {
+                                setQuizMisses((m) => m + 1);
+                                void handleSendQuizMissToErrors(currentQ, quizPicked, currentQCorrect);
+                              }
+                            }
+                          }}
+                          className="px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold disabled:opacity-40"
+                        >
+                          Responder
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
                           if (quizIdx + 1 >= quizQueue.length) {
-                            void flushQuizResultsToStats(nextRes);
-                          }
-                          if (hit) {
-                            setQuizHits((h) => h + 1);
+                            void flushQuizResultsToStats(quizSessionResults);
+                            setQuizDone(true);
                           } else {
-                            setQuizMisses((m) => m + 1);
-                            void handleSendQuizMissToErrors(currentQ, quizPicked, currentQCorrect);
+                            goToQuizStep(quizIdx + 1);
                           }
-                        }
-                      }}
-                      className="px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold disabled:opacity-40"
-                    >
-                      Responder
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (quizIdx + 1 >= quizQueue.length) {
-                          void flushQuizResultsToStats(quizSessionResults);
-                          setQuizDone(true);
-                        } else {
-                          setQuizIdx((i) => i + 1);
-                          setQuizPicked('');
-                          setQuizEliminated([]);
-                          setQuizAnswered(false);
-                          setQuizShowPrevWrong(false);
-                        }
-                      }}
-                      className="px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5"
-                    >
-                      {quizIdx + 1 >= quizQueue.length ? 'Finalizar Quiz' : 'Próxima Questão'}
-                      <ArrowRight className="w-4 h-4" />
-                    </button>
-                  )}
+                        }}
+                        className="px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                      >
+                        {quizIdx + 1 >= quizQueue.length ? 'Finalizar Quiz' : 'Próxima Questão'}
+                        <ArrowRight className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             )}
