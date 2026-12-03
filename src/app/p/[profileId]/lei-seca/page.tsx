@@ -1,5 +1,7 @@
 'use client';
 
+import { parseStructuredLawText, type ParsedLawPreview } from '@/lib/cltSenadoParser';
+
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -55,8 +57,31 @@ interface LeiSecaArticle {
   readCount?: number;
   lastReadAt?: string;
   highlights: Record<string, HighlightTone>; // keyed by block index/id
+  category?: string;
+  titulo?: string;
+  capitulo?: string;
+  secao?: string;
+  articleKey?: string;
+  status?: 'vigente' | 'revogado';
   createdAt: string;
   updatedAt: string;
+}
+
+const MAIN_LAW_GROUPS = [
+  { key: '__GRP:CF__', label: 'CF/88' },
+  { key: '__GRP:CLT__', label: 'CLT' },
+  { key: '__GRP:LEIS__', label: 'Leis' },
+  { key: '__GRP:SUM__', label: 'Súmulas & OJs' },
+] as const;
+
+function classifyMainLawGroup(a: LeiSecaArticle): string {
+  if (a.category && a.category.trim()) return `__CUST:${a.category.trim()}__`;
+  const law = (a.lawName || '').toUpperCase();
+  const title = (a.title || '').toUpperCase();
+  if (/CLT|CONSOLIDA[ÇC][ÃA]O DAS LEIS DO TRABALHO/.test(law)) return '__GRP:CLT__';
+  if (/CF\/?88|CONSTITUI[ÇC][ÃA]O|ADCT|EC|EMENDA CONSTITUCIONAL/.test(law)) return '__GRP:CF__';
+  if (/S[ÚU]MULA|OJ|ORIENTA[ÇC][ÃA]O JURISPRUDENCIAL/.test(law) || /^(?:S[ÚU]MULA|OJ)/.test(title)) return '__GRP:SUM__';
+  return '__GRP:LEIS__';
 }
 
 const LAW_PRESETS = [
@@ -547,40 +572,75 @@ async function loadPdfJsLib(): Promise<PdfJsLib> {
 
 async function extractPdfTextInBrowser(
   file: File,
-  onProgress?: (page: number, total: number) => void
-): Promise<string> {
+  onProgress?: (page: number, total: number) => void,
+  opts?: { fromPage?: number; toPage?: number; columnOrder?: boolean }
+): Promise<{ text: string; numPages: number }> {
   const lib = await loadPdfJsLib();
   const buf = await file.arrayBuffer();
   const doc = await lib.getDocument({ data: buf }).promise;
+  const startP = Math.max(1, Math.min(doc.numPages, opts?.fromPage || 1));
+  const endP = Math.max(startP, Math.min(doc.numPages, opts?.toPage || doc.numPages));
   const pagesText: string[] = [];
 
-  for (let p = 1; p <= doc.numPages; p++) {
-    onProgress?.(p, doc.numPages);
+  for (let p = startP; p <= endP; p++) {
+    onProgress?.(p, endP);
     const page = await doc.getPage(p);
     const content = await page.getTextContent();
+
+    const rawItems = content.items
+      .map((item) => ({
+        str: (item.str || '').replace(/\s+/g, ' ').trim(),
+        x: Array.isArray(item.transform) ? Number(item.transform[4]) || 0 : 0,
+        y: Array.isArray(item.transform) ? Number(item.transform[5]) || 0 : 0,
+      }))
+      .filter((it) => it.str.length > 0);
+
+    // Ordenação por ordem de leitura (detecta PDF em 2 colunas como o do Senado)
+    let ordered = rawItems;
+    if (opts?.columnOrder !== false && rawItems.length > 10) {
+      const xs = rawItems.map((it) => it.x);
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const midX = minX + (maxX - minX) * 0.48;
+      const leftItems = rawItems.filter((it) => it.x < midX);
+      const rightItems = rawItems.filter((it) => it.x >= midX);
+      // Heurística de 2 colunas: ambas as metades têm muitas linhas distintas sobrepostas no eixo Y
+      const leftYs = new Set(leftItems.map((it) => Math.round(it.y / 10)));
+      const rightYs = new Set(rightItems.map((it) => Math.round(it.y / 10)));
+      const overlapCount = Array.from(leftYs).filter((y) => rightYs.has(y)).length;
+      const isTwoColumn = leftItems.length > 8 && rightItems.length > 8 && overlapCount >= 8 && (maxX - minX) > 220;
+
+      const sortColumn = (arr: typeof rawItems) =>
+        arr.slice().sort((a, b) => {
+          if (Math.abs(b.y - a.y) > 5) return b.y - a.y;
+          return a.x - b.x;
+        });
+
+      ordered = isTwoColumn
+        ? [...sortColumn(leftItems), ...sortColumn(rightItems)]
+        : sortColumn(rawItems);
+    }
+
     const lines: string[] = [];
     let currentY: number | null = null;
     let currentLine = '';
 
-    for (const item of content.items) {
-      const str = (item.str || '').replace(/\s+/g, ' ');
-      if (!str.trim()) continue;
-      const y = Array.isArray(item.transform) ? Math.round(item.transform[5] / 3) * 3 : null;
-      if (currentY !== null && y !== null && Math.abs(y - currentY) > 6) {
+    for (const item of ordered) {
+      const y = Math.round(item.y / 3) * 3;
+      if (currentY !== null && Math.abs(y - currentY) > 6) {
         if (currentLine.trim()) lines.push(currentLine.trim());
-        currentLine = str;
+        currentLine = item.str;
         currentY = y;
       } else {
-        currentLine = currentLine ? `${currentLine} ${str}` : str;
+        currentLine = currentLine ? `${currentLine} ${item.str}` : item.str;
         if (currentY === null) currentY = y;
       }
     }
     if (currentLine.trim()) lines.push(currentLine.trim());
 
-    // Remove números de página isolados e cabeçalhos repetitivos comuns
     const cleaned = lines.filter((ln) => {
       if (/^\d{1,4}$/.test(ln)) return false;
-      if (/^(?:Consolidação das Leis do Trabalho|Presidência da República|Casa Civil|Subchefia para Assuntos Jurídicos|Senado Federal)$/i.test(ln)) {
+      if (/^(?:Consolidação das Leis do Trabalho(?:\s*[–—-]\s*CLT(?:\s+e\s+normas\s+correlatas)?)?|Presidência da República|Casa Civil|Subchefia para Assuntos Jurídicos|Senado Federal)$/i.test(ln)) {
         return false;
       }
       return true;
@@ -588,7 +648,10 @@ async function extractPdfTextInBrowser(
     pagesText.push(normalizeLegalOrdinalsAndSpaces(cleaned.join('\n')));
   }
 
-  return pagesText.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return {
+    text: pagesText.join('\n').replace(/\n{3,}/g, '\n\n').trim(),
+    numPages: doc.numPages,
+  };
 }
 
 function stripEditorialAndBackIndex(rawText: string, isConstitution: boolean): string {
@@ -918,6 +981,56 @@ export default function LeiSecaPage() {
   const aiName = useAiProviderName();
   const [pdfProgress, setPdfProgress] = useState<string>('');
   const [showPdfModal, setShowPdfModal] = useState(false);
+  const [pdfFromPage, setPdfFromPage] = useState('');
+  const [pdfToPage, setPdfToPage] = useState('');
+  const [pdfStructuredMode, setPdfStructuredMode] = useState(true);
+  const [pdfCustomCategory, setPdfCustomCategory] = useState('');
+  const [structuredPreview, setStructuredPreview] = useState<ParsedLawPreview | null>(null);
+  const [studyModeOnly, setStudyModeOnly] = useState(true);
+  const customCatsKey = `sf_lei_seca_custom_cats_${profile?.id || 'default'}`;
+  const [customCategories, setCustomCategories] = useState<string[]>([]);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(customCatsKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setCustomCategories(parsed.filter((x) => typeof x === 'string' && x.trim()));
+      } else {
+        setCustomCategories([]);
+      }
+    } catch {
+      setCustomCategories([]);
+    }
+  }, [customCatsKey]);
+
+  function addCustomCategory() {
+    const name = window.prompt('Nome da nova categoria (ex: Trabalho, Processo, Regimento Interno):');
+    const clean = (name || '').trim();
+    if (!clean) return;
+    if (!customCategories.some((c) => c.toLowerCase() === clean.toLowerCase())) {
+      const next = [...customCategories, clean];
+      setCustomCategories(next);
+      try {
+        localStorage.setItem(customCatsKey, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+    }
+    setSelectedLaw(`__CUST:${clean}__`);
+    notify(`Categoria "${clean}" criada!`, 'success');
+  }
+
+  function removeCustomCategory(catName: string) {
+    const next = customCategories.filter((c) => c !== catName);
+    setCustomCategories(next);
+    try {
+      localStorage.setItem(customCatsKey, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+    if (selectedLaw === `__CUST:${catName}__`) setSelectedLaw('ALL');
+  }
   const [pdfTargetLaw, setPdfTargetLaw] = useState<string>('AUTO');
   const [pdfCustomLaw, setPdfCustomLaw] = useState<string>('');
   const [pdfSkipIndex, setPdfSkipIndex] = useState(true);
@@ -1165,8 +1278,11 @@ export default function LeiSecaPage() {
     const themeSet = themeMatchedIds ? new Set(themeMatchedIds) : null;
     return articles.filter((a) => {
       if (themeSet && !themeSet.has(a.id)) return false;
+      if (studyModeOnly && a.status === 'revogado') return false;
       if (selectedLaw !== 'ALL') {
-        if (selectedLaw.startsWith('__CAT:')) {
+        if (selectedLaw.startsWith('__GRP:') || selectedLaw.startsWith('__CUST:')) {
+          if (classifyMainLawGroup(a) !== selectedLaw) return false;
+        } else if (selectedLaw.startsWith('__CAT:')) {
           const cat = classifyNormCategory(a.lawName, a.title, a.rawText);
           if (cat !== selectedLaw) return false;
         } else {
@@ -1365,6 +1481,85 @@ export default function LeiSecaPage() {
     }
   }
 
+  function confirmSaveStructuredPreview() {
+    if (!structuredPreview || structuredPreview.articles.length === 0) return;
+    const now = Date.now();
+    const nowIso = new Date().toISOString();
+    const existingByKey = new Map<string, number>();
+    articles.forEach((a, idx) => {
+      if (a.articleKey) existingByKey.set(a.articleKey, idx);
+    });
+
+    const nextArticles = [...articles];
+    const newlyCreatedIds: string[] = [];
+    let updatedCount = 0;
+    let addedCount = 0;
+
+    const toPrepend: LeiSecaArticle[] = [];
+    for (let i = 0; i < structuredPreview.articles.length; i++) {
+      const pa = structuredPreview.articles[i];
+      const existingIdx = existingByKey.get(pa.articleKey);
+      if (existingIdx !== undefined) {
+        nextArticles[existingIdx] = {
+          ...nextArticles[existingIdx],
+          lawName: pa.lawName,
+          title: pa.title,
+          rawText: pa.rawText,
+          titulo: pa.titulo,
+          capitulo: pa.capitulo,
+          secao: pa.secao,
+          status: pa.status,
+          category: pdfCustomCategory.trim() || nextArticles[existingIdx].category,
+          updatedAt: nowIso,
+        };
+        updatedCount++;
+      } else {
+        const id = `ls-art-${now}-${i}`;
+        newlyCreatedIds.push(id);
+        toPrepend.push({
+          id,
+          subjectId: formSubjectId || '',
+          lawName: pa.lawName,
+          category: pdfCustomCategory.trim() || undefined,
+          title: pa.title,
+          rawText: pa.rawText,
+          titulo: pa.titulo,
+          capitulo: pa.capitulo,
+          secao: pa.secao,
+          articleKey: pa.articleKey,
+          status: pa.status,
+          note: '',
+          studied: false,
+          readCount: 0,
+          highlights: {},
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+        addedCount++;
+      }
+    }
+
+    const nextCollapsed: Record<string, boolean> = { ...collapsedIds };
+    newlyCreatedIds.forEach((id) => {
+      nextCollapsed[id] = true;
+    });
+    setCollapsedIds(nextCollapsed);
+    persist([...toPrepend, ...nextArticles]);
+    setStructuredPreview(null);
+    setShowPdfModal(false);
+    setSelectedLaw(
+      pdfCustomCategory.trim()
+        ? `__CUST:${pdfCustomCategory.trim()}__`
+        : structuredPreview.lawName.toUpperCase() === 'CLT'
+        ? '__GRP:CLT__'
+        : structuredPreview.lawName
+    );
+    notify(
+      `${structuredPreview.lawName}: ${addedCount} artigo(s) importado(s)${updatedCount > 0 ? ` e ${updatedCount} atualizado(s)` : ''}!`,
+      'success'
+    );
+  }
+
   async function handleImportLawPdf(file: File) {
     try {
       const lowerName = (file.name || '').toLowerCase();
@@ -1380,9 +1575,16 @@ export default function LeiSecaPage() {
         rawExtracted = await file.text();
       } else {
         setPdfProgress('Abrindo PDF...');
-        rawExtracted = await extractPdfTextInBrowser(file, (p, total) => {
-          setPdfProgress(`Lendo página ${p} de ${total}...`);
-        });
+        const fromP = parseInt(pdfFromPage, 10) || undefined;
+        const toP = parseInt(pdfToPage, 10) || undefined;
+        const pdfRes = await extractPdfTextInBrowser(
+          file,
+          (p, total) => {
+            setPdfProgress(`Lendo página ${p} de ${total}...`);
+          },
+          { fromPage: fromP, toPage: toP, columnOrder: true }
+        );
+        rawExtracted = pdfRes.text;
       }
       if (!rawExtracted.trim()) {
         notify('Não foi possível extrair texto desse arquivo.', 'error');
@@ -1409,6 +1611,16 @@ export default function LeiSecaPage() {
       const extracted = pdfSkipIndex
         ? stripEditorialAndBackIndex(rawExtracted, isConstitution)
         : rawExtracted;
+
+      // Modo estruturado (1 artigo = 1 cartão, Título > Capítulo > Seção, prévia com contagem por Título)
+      if (pdfStructuredMode) {
+        const parsedPreview = parseStructuredLawText(extracted, inferredLaw);
+        if (parsedPreview.articles.length > 0) {
+          setStructuredPreview(parsedPreview);
+          setPdfProgress('');
+          return;
+        }
+      }
 
       const sections = splitLawIntoSections(extracted, inferredLaw);
 
@@ -1858,7 +2070,7 @@ export default function LeiSecaPage() {
           </div>
         </div>
 
-        {/* Pills rápidas por Lei + status */}
+        {/* Categorias enxutas (CF/88, CLT, Leis, Súmulas & OJs + Personalizadas) */}
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
@@ -1871,13 +2083,14 @@ export default function LeiSecaPage() {
           >
             Todas ({articles.length})
           </button>
-          {lawBuckets.map((law) => {
-            const active = selectedLaw === law.name;
+          {MAIN_LAW_GROUPS.map((grp) => {
+            const cnt = articles.filter((a) => classifyMainLawGroup(a) === grp.key).length;
+            const active = selectedLaw === grp.key;
             return (
               <button
-                key={law.name}
+                key={grp.key}
                 type="button"
-                onClick={() => setSelectedLaw(law.name)}
+                onClick={() => setSelectedLaw(grp.key)}
                 className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition inline-flex items-center gap-1.5 ${
                   active
                     ? 'bg-teal-600 text-white border-teal-600'
@@ -1885,11 +2098,64 @@ export default function LeiSecaPage() {
                 }`}
               >
                 <Scale className="w-3 h-3 shrink-0 opacity-80" />
-                <span className="truncate max-w-[160px]">{law.name}</span>
-                <span className="opacity-75">({law.count})</span>
+                <span>{grp.label}</span>
+                <span className="opacity-75">({cnt})</span>
               </button>
             );
           })}
+          {customCategories.map((cat) => {
+            const key = `__CUST:${cat}__`;
+            const cnt = articles.filter((a) => classifyMainLawGroup(a) === key).length;
+            const active = selectedLaw === key;
+            return (
+              <span
+                key={key}
+                className={`inline-flex items-center rounded-xl border text-xs font-bold transition ${
+                  active
+                    ? 'bg-teal-600 text-white border-teal-600'
+                    : 'subtle-surface border-theme'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setSelectedLaw(key)}
+                  className="px-3 py-1.5 inline-flex items-center gap-1"
+                >
+                  <span>{cat}</span>
+                  <span className="opacity-75">({cnt})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => removeCustomCategory(cat)}
+                  title="Remover categoria"
+                  className="pr-2 pl-0.5 py-1.5 opacity-60 hover:opacity-100"
+                >
+                  ×
+                </button>
+              </span>
+            );
+          })}
+          <button
+            type="button"
+            onClick={addCustomCategory}
+            className="px-2.5 py-1.5 rounded-xl border border-dashed border-teal-500/50 text-teal-700 dark:text-teal-300 hover:bg-teal-500/10 text-xs font-bold inline-flex items-center gap-1 transition"
+            title="Criar nova categoria personalizada"
+          >
+            <Plus className="w-3 h-3" />
+            Categoria
+          </button>
+          <button
+            type="button"
+            onClick={() => setStudyModeOnly((v) => !v)}
+            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${
+              studyModeOnly
+                ? 'bg-emerald-500/12 border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
+                : 'subtle-surface border-theme text-muted-theme'
+            }`}
+            title="Ocultar artigos/faixas revogados no Modo Estudo"
+          >
+            {studyModeOnly ? 'Modo Estudo (sem revogados)' : 'Mostrando revogados'}
+          </button>
 
           <form onSubmit={(e) => void handleFilterByTheme(e)} className="flex items-center gap-1.5">
             <div className="relative">
@@ -2472,67 +2738,241 @@ export default function LeiSecaPage() {
       )}
       {showPdfModal && (
         <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="card-surface w-full max-w-md rounded-3xl p-6 space-y-4 shadow-2xl border border-theme animate-pop-in">
+          <div className={`card-surface w-full ${structuredPreview ? 'max-w-2xl' : 'max-w-lg'} max-h-[90vh] overflow-y-auto rounded-3xl p-6 space-y-4 shadow-2xl border border-theme animate-pop-in`}>
             <div className="flex items-center justify-between">
               <h2 className="font-bold text-base flex items-center gap-2">
                 <FileUp className="w-5 h-5 text-violet-500" />
-                Importar Lei (PDF / HTML / DOCX)
+                {structuredPreview
+                  ? `Prévia da Importação — ${structuredPreview.lawName}`
+                  : 'Importar Lei (PDF / HTML / DOCX)'}
               </h2>
               <button
                 type="button"
-                onClick={() => setShowPdfModal(false)}
+                onClick={() => {
+                  setStructuredPreview(null);
+                  setShowPdfModal(false);
+                }}
                 className="p-2 rounded-xl subtle-surface"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
+            {structuredPreview ? (
+              <div className="space-y-4">
+                <div className="grid grid-cols-3 gap-2.5 text-center">
+                  <div className="rounded-2xl subtle-surface border border-theme p-3">
+                    <p className="text-[10px] font-bold uppercase text-muted-theme">Artigos</p>
+                    <p className="text-xl font-extrabold text-teal-600">{structuredPreview.articles.length}</p>
+                  </div>
+                  <div className="rounded-2xl subtle-surface border border-theme p-3">
+                    <p className="text-[10px] font-bold uppercase text-muted-theme">Revogados</p>
+                    <p className="text-xl font-extrabold text-amber-600">{structuredPreview.revokedCount}</p>
+                  </div>
+                  <div className="rounded-2xl subtle-surface border border-theme p-3">
+                    <p className="text-[10px] font-bold uppercase text-muted-theme">Duplicados ignor.</p>
+                    <p className="text-xl font-extrabold text-muted-theme">{structuredPreview.duplicatesRemoved}</p>
+                  </div>
+                </div>
+
+                {/* Contagem de artigos por Título */}
+                <div className="rounded-2xl subtle-surface border border-theme p-3.5 space-y-2">
+                  <p className="text-xs font-extrabold">Contagem de artigos por Título</p>
+                  <div className="max-h-40 overflow-y-auto space-y-1 pr-1">
+                    {structuredPreview.countsByTitle.map((row, idx) => (
+                      <div key={idx} className="flex items-center justify-between gap-2 text-xs py-1 border-b border-theme/40 last:border-0">
+                        <span className="font-semibold truncate">{row.titulo}</span>
+                        <span className="px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-700 dark:text-teal-300 font-bold text-[11px] shrink-0">
+                          {row.count} {row.count === 1 ? 'artigo' : 'artigos'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Amostra dos primeiros artigos para conferir ordem de leitura */}
+                <div className="rounded-2xl subtle-surface border border-theme p-3.5 space-y-2">
+                  <p className="text-xs font-extrabold">Amostra da extração (confira a ordem de leitura)</p>
+                  <div className="max-h-48 overflow-y-auto space-y-2 pr-1">
+                    {structuredPreview.articles.slice(0, 6).map((art, idx) => (
+                      <div key={idx} className="rounded-xl card-surface border border-theme p-2.5 space-y-1 text-xs">
+                        {(art.titulo || art.capitulo || art.secao) && (
+                          <p className="text-[10px] font-bold text-teal-600 dark:text-teal-400 truncate">
+                            {[art.titulo, art.capitulo, art.secao].filter(Boolean).join(' › ')}
+                          </p>
+                        )}
+                        <p className="font-bold">
+                          {art.title}
+                          {art.status === 'revogado' && (
+                            <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-slate-500/20 text-muted-theme">
+                              REVOGADO
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-[11px] text-muted-theme line-clamp-2 whitespace-pre-line">
+                          {art.rawText}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2 border-t border-theme">
+                  <button
+                    type="button"
+                    onClick={() => setStructuredPreview(null)}
+                    className="px-4 py-2 rounded-xl subtle-surface text-xs font-bold"
+                  >
+                    Voltar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={confirmSaveStructuredPreview}
+                    className="px-5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold shadow-sm"
+                  >
+                    Confirmar e Salvar ({structuredPreview.articles.length} artigos)
+                  </button>
+                </div>
+              </div>
+            ) : (
+            <>
             <div className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-muted-theme mb-1">
-                  Colocar em qual filtro / norma?
-                </label>
-                <select
-                  value={pdfTargetLaw}
-                  onChange={(e) => setPdfTargetLaw(e.target.value)}
-                  className="w-full rounded-xl subtle-surface border border-theme px-3 py-2.5 text-xs font-bold"
+              {/* Atalho rápido para CLT do Senado (8ª ed.) */}
+              <div className="rounded-2xl border border-teal-500/30 bg-teal-500/5 p-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold text-teal-700 dark:text-teal-300">
+                    Atalho: CLT (PDF do Senado, 8ª ed.)
+                  </p>
+                  <p className="text-[11px] text-muted-theme">
+                    Preenche automaticamente lei &ldquo;CLT&rdquo;, págs. 19 a 155 e 1 artigo por cartão.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPdfTargetLaw('CLT');
+                    setPdfFromPage('19');
+                    setPdfToPage('155');
+                    setPdfStructuredMode(true);
+                    setPdfSkipIndex(false);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold shrink-0"
                 >
-                  <option value="AUTO">Detectar automaticamente pelo PDF</option>
-                  {Array.from(
-                    new Set([
-                      ...lawBuckets.map((l) => l.name),
-                      ...LAW_PRESETS,
-                    ])
-                  )
-                    .filter((n) => n !== 'Outras leis')
-                    .map((name) => (
-                      <option key={name} value={name}>
-                        {name}
+                  Aplicar págs. 19–155
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs font-semibold text-muted-theme mb-1">
+                    Norma / Lei
+                  </label>
+                  <select
+                    value={pdfTargetLaw}
+                    onChange={(e) => setPdfTargetLaw(e.target.value)}
+                    className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-bold"
+                  >
+                    <option value="AUTO">Detectar automaticamente</option>
+                    {Array.from(
+                      new Set([
+                        'CLT',
+                        'CF/88',
+                        ...LAW_PRESETS,
+                        ...lawBuckets.map((l) => l.name),
+                      ])
+                    )
+                      .filter((n) => n !== 'Outras leis')
+                      .map((name) => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      ))}
+                    <option value="CUSTOM">Outra norma (digitar)...</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-muted-theme mb-1">
+                    Categoria (opcional)
+                  </label>
+                  <select
+                    value={pdfCustomCategory}
+                    onChange={(e) => setPdfCustomCategory(e.target.value)}
+                    className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-semibold"
+                  >
+                    <option value="">Automática (CF/88 · CLT · Leis)</option>
+                    {customCategories.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
                       </option>
                     ))}
-                  <option value="CUSTOM">Outra norma (digitar)...</option>
-                </select>
-                {pdfTargetLaw === 'CUSTOM' && (
+                  </select>
+                </div>
+              </div>
+
+              {pdfTargetLaw === 'CUSTOM' && (
+                <input
+                  value={pdfCustomLaw}
+                  onChange={(e) => setPdfCustomLaw(e.target.value)}
+                  placeholder="Ex: Lei 13.869/2019, Regimento Interno..."
+                  className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs"
+                />
+              )}
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-semibold text-muted-theme mb-1">
+                    Página inicial (PDF, opcional)
+                  </label>
                   <input
-                    value={pdfCustomLaw}
-                    onChange={(e) => setPdfCustomLaw(e.target.value)}
-                    placeholder="Ex: Lei 13.869/2019, Regimento Interno..."
-                    className="w-full mt-2 rounded-xl subtle-surface border border-theme px-3 py-2 text-xs"
+                    type="number"
+                    min={1}
+                    value={pdfFromPage}
+                    onChange={(e) => setPdfFromPage(e.target.value)}
+                    placeholder="Ex: 19"
+                    className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-semibold"
                   />
-                )}
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-muted-theme mb-1">
+                    Página final (PDF, opcional)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={pdfToPage}
+                    onChange={(e) => setPdfToPage(e.target.value)}
+                    placeholder="Ex: 155"
+                    className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-semibold"
+                  />
+                </div>
               </div>
 
               <label className="flex items-center gap-2.5 text-xs cursor-pointer select-none">
                 <input
                   type="checkbox"
-                  checked={pdfSkipIndex}
-                  onChange={(e) => setPdfSkipIndex(e.target.checked)}
+                  checked={pdfStructuredMode}
+                  onChange={(e) => setPdfStructuredMode(e.target.checked)}
                   className="rounded accent-teal-600"
                 />
                 <span>
-                  Pular índice / sumário inicial e começar direto no 1º artigo
+                  <strong>1 artigo = 1 cartão</strong> (Título &gt; Capítulo &gt; Seção, revogados e prévia antes de salvar)
                 </span>
               </label>
+
+              {!pdfStructuredMode && (
+                <label className="flex items-center gap-2.5 text-xs cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={pdfSkipIndex}
+                    onChange={(e) => setPdfSkipIndex(e.target.checked)}
+                    className="rounded accent-teal-600"
+                  />
+                  <span>
+                    Pular índice / sumário inicial e começar direto no 1º artigo
+                  </span>
+                </label>
+              )}
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
@@ -2563,6 +3003,8 @@ export default function LeiSecaPage() {
                 />
               </label>
             </div>
+            </>
+            )}
           </div>
         </div>
       )}
