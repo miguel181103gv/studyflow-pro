@@ -2,7 +2,7 @@
 
 import { getCachedBoardStyle, getSavedBoardProfile } from '@/lib/boardStyleCache';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useAiProviderName } from '@/lib/useAiProvider';
 import { useProfile } from '@/components/ProfileProvider';
@@ -751,25 +751,40 @@ export default function QuestoesPage() {
     }
   }
 
+  const prevScopeKeyRef = useRef<string>('');
+  const currentScopeKey = selectedScope
+    ? selectedScope.type === 'topic'
+      ? `topic:${selectedScope.subjectId}:${selectedScope.topicId}`
+      : selectedScope.type === 'subject'
+      ? `subject:${selectedScope.subjectId}`
+      : selectedScope.type
+    : '';
+
   useEffect(() => {
-    setScopeSearch('');
-    setScopeTopicFilter('');
+    const scopeChanged = currentScopeKey !== prevScopeKeyRef.current;
+    prevScopeKeyRef.current = currentScopeKey;
+    if (scopeChanged) {
+      setScopeSearch('');
+      setScopeTopicFilter('');
+    }
     if (!selectedScope) {
       setShowAddPanel(false);
       return;
     }
-    if (selectedScope.type === 'topic') {
-      setTargetSubjectId(selectedScope.subjectId);
-      setTargetTopicId(selectedScope.topicId);
-    } else if (selectedScope.type === 'subject') {
-      setTargetSubjectId(selectedScope.subjectId);
-      setTargetTopicId('');
-    } else {
-      const last = loadLastQuestionTarget();
-      setTargetSubjectId(last.subjectId);
-      setTargetTopicId(last.topicId);
+    if (scopeChanged) {
+      if (selectedScope.type === 'topic') {
+        setTargetSubjectId(selectedScope.subjectId);
+        setTargetTopicId(selectedScope.topicId);
+      } else if (selectedScope.type === 'subject') {
+        setTargetSubjectId(selectedScope.subjectId);
+        setTargetTopicId('');
+      } else {
+        const last = loadLastQuestionTarget();
+        setTargetSubjectId(last.subjectId);
+        setTargetTopicId(last.topicId);
+      }
     }
-  }, [selectedScope, subjects]);
+  }, [currentScopeKey, selectedScope, subjects]);
 
   const digitizedErrorQuestions: BankQuestion[] = errors
     .map(parseErrorToBankQuestion)
@@ -794,6 +809,20 @@ export default function QuestoesPage() {
       ? topics.find((t) => t.id === selectedScope.topicId)
       : undefined;
 
+  const getTopicFamilyIds = (subjectId: string, topicId: string): Set<string> => {
+    const subTopics = topics.filter((t) => t.subject_id === subjectId);
+    const groups: { parentId: string; childIds: string[] }[] = [];
+    for (const tp of subTopics) {
+      if (/^\s*↳/.test(tp.title) && groups.length > 0) {
+        groups[groups.length - 1].childIds.push(tp.id);
+      } else {
+        groups.push({ parentId: tp.id, childIds: [] });
+      }
+    }
+    const match = groups.find((g) => g.parentId === topicId);
+    return match ? new Set([match.parentId, ...match.childIds]) : new Set([topicId]);
+  };
+
   const scopeQuestions = !selectedScope
     ? []
     : selectedScope.type === 'all'
@@ -802,9 +831,12 @@ export default function QuestoesPage() {
     ? digitizedErrorQuestions
     : selectedScope.type === 'subject'
     ? allQuestions.filter((q) => q.subject_id === selectedScope.subjectId)
-    : allQuestions.filter(
-        (q) => q.subject_id === selectedScope.subjectId && q.topic_id === selectedScope.topicId
-      );
+    : (() => {
+        const allowedIds = getTopicFamilyIds(selectedScope.subjectId, selectedScope.topicId);
+        return allQuestions.filter(
+          (q) => q.subject_id === selectedScope.subjectId && q.topic_id && allowedIds.has(q.topic_id)
+        );
+      })();
 
   const getSolvedInfo = (q: BankQuestion) =>
     solvedMap[q.id] ||
@@ -819,8 +851,9 @@ export default function QuestoesPage() {
       if (scopeTopicFilter) {
         if (scopeTopicFilter === 'NONE') {
           if (q.topic_id) return false;
-        } else if (q.topic_id !== scopeTopicFilter) {
-          return false;
+        } else {
+          const allowedIds = getTopicFamilyIds(q.subject_id, scopeTopicFilter);
+          if (!q.topic_id || !allowedIds.has(q.topic_id)) return false;
         }
       }
       const sq = scopeSearch.trim().toLowerCase();
@@ -1783,20 +1816,13 @@ ${q.statement}`;
                                     )}
                                     <button
                                       type="button"
-                                      onClick={() => {
-                                        if (hasChildren && tpQs.length === 0) {
-                                          setExpandedTopicGroups((prev) => ({
-                                            ...prev,
-                                            [tp.id]: !isGroupOpen,
-                                          }));
-                                        } else {
-                                          setSelectedScope({
-                                            type: 'topic',
-                                            subjectId: sub.id,
-                                            topicId: tp.id,
-                                          });
-                                        }
-                                      }}
+                                      onClick={() =>
+                                        setSelectedScope({
+                                          type: 'topic',
+                                          subjectId: sub.id,
+                                          topicId: tp.id,
+                                        })
+                                      }
                                       className="text-left min-w-0 flex-1 flex items-center justify-between gap-2"
                                     >
                                       <span className="text-xs font-semibold truncate flex items-center gap-1.5 min-w-0">
