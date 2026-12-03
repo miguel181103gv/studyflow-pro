@@ -60,6 +60,8 @@ export default function CicloPage() {
     subjects,
     topics,
     studyLogs,
+    reviews,
+    completeReview,
     stopwatch,
     startStopwatch,
     pauseStopwatch,
@@ -164,6 +166,59 @@ export default function CicloPage() {
     updateSubject(subjectId, { cycle_hours: nextH, cycle_minutes: nextM });
   }
 
+  const reviewModeKey = `sf_stopwatch_review_mode_${profile?.id || 'default'}`;
+  const revTodayISO = todayISO();
+  const pendingDueReviews = reviews.filter((r) => !r.completed && r.due_date <= revTodayISO);
+  const [selectedReviewPickId, setSelectedReviewPickId] = useState('');
+  const [activeReviewMode, setActiveReviewMode] = useState<{
+    reviewId?: string;
+    subjectId: string;
+    topicId?: string | null;
+    label?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(reviewModeKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.subjectId) setActiveReviewMode(parsed);
+      } else {
+        setActiveReviewMode(null);
+      }
+    } catch {
+      setActiveReviewMode(null);
+    }
+  }, [reviewModeKey, stopwatch.subjectId, stopwatch.running]);
+
+  function clearReviewModeFlag() {
+    setActiveReviewMode(null);
+    try {
+      localStorage.removeItem(reviewModeKey);
+    } catch {
+      // ignore
+    }
+  }
+
+  function startReviewStopwatch(subjectId: string, topicId?: string | null, reviewId?: string, label?: string) {
+    if (!subjectId) return;
+    const payload = { reviewId, subjectId, topicId: topicId || null, label };
+    setActiveReviewMode(payload);
+    try {
+      localStorage.setItem(reviewModeKey, JSON.stringify(payload));
+    } catch {
+      // ignore
+    }
+    setModalMethod('Revisão / Grifos');
+    startStopwatch(subjectId, topicId || null);
+    notify(
+      label
+        ? `Cronômetro de revisão iniciado: ${label}!`
+        : 'Cronômetro de revisão iniciado! Ao finalizar, o tempo entra nas suas estatísticas.',
+      'success'
+    );
+  }
+
   function openRegisterModal(prefillSubjectId?: string, useStopwatch = false) {
     const subId = prefillSubjectId || stopwatch.subjectId || subjects[0]?.id || '';
     setModalSubjectId(subId);
@@ -185,7 +240,16 @@ export default function CicloPage() {
       setModalMinutes('0');
     }
     setModalDate(todayISO());
-    setModalStopPoint(useStopwatch && stopwatch.quickNote ? stopwatch.quickNote : '');
+    if (useStopwatch && activeReviewMode && activeReviewMode.subjectId === subId) {
+      setModalMethod('Revisão / Grifos');
+    }
+    setModalStopPoint(
+      useStopwatch && stopwatch.quickNote
+        ? stopwatch.quickNote
+        : useStopwatch && activeReviewMode?.label
+          ? `Revisão: ${activeReviewMode.label}`
+          : ''
+    );
     setShowModal(true);
   }
 
@@ -193,7 +257,7 @@ export default function CicloPage() {
     e.preventDefault();
     if (!modalSubjectId) return;
     const subHasTopics = topics.some((t) => t.subject_id === modalSubjectId);
-    const isQuestionsOnly = modalMethod === 'Questões';
+    const isQuestionsOnly = modalMethod === 'Questões' || modalMethod === 'Revisão / Grifos';
     if (!isQuestionsOnly && subHasTopics && modalSelectedTopicIds.length === 0) {
       notify('Selecione o(s) tópico(s) estudado(s) nesta sessão (ou mude o método para "Questões").', 'error');
       return;
@@ -256,7 +320,15 @@ export default function CicloPage() {
     }
 
     if (stopwatch.subjectId === modalSubjectId) {
-      resetStopwatch();
+      if (activeReviewMode?.reviewId) {
+      try {
+        await completeReview(activeReviewMode.reviewId);
+      } catch {
+        // ignore
+      }
+    }
+    clearReviewModeFlag();
+    resetStopwatch();
     }
     setSaving(false);
     setShowModal(false);
@@ -397,9 +469,16 @@ export default function CicloPage() {
 
           <div className="my-6 flex flex-col sm:flex-row items-center justify-between gap-4 subtle-surface rounded-3xl p-6">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-wider text-muted-theme">
-                Matéria ativa
-              </p>
+              <div className="flex items-center gap-2">
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted-theme">
+                  Matéria ativa
+                </p>
+                {activeReviewMode && stopwatch.subjectId === activeReviewMode.subjectId && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                    Modo Revisão
+                  </span>
+                )}
+              </div>
               <p className="text-lg font-extrabold mt-0.5">
                 {subjects.find((s) => s.id === stopwatch.subjectId)?.name ||
                   'Nenhuma matéria selecionada'}
@@ -430,6 +509,7 @@ export default function CicloPage() {
                       ) {
                         return;
                       }
+                      clearReviewModeFlag();
                       resetStopwatch();
                     }}
                     className="px-4 py-3.5 rounded-2xl bg-rose-500/15 hover:bg-rose-600 text-rose-600 hover:text-white text-sm font-bold inline-flex items-center gap-1.5 transition"
@@ -450,18 +530,93 @@ export default function CicloPage() {
             </div>
           </div>
 
-          {stopwatch.subjectId ? (
-            <input
-              value={stopwatch.quickNote || ''}
-              onChange={(e) => setStopwatchNote(e.target.value)}
-              placeholder="Nota rápida / ponto de parada durante a sessão (já preenche ao salvar)..."
-              className="w-full rounded-2xl subtle-surface border border-theme px-4 py-2.5 text-xs"
-            />
-          ) : (
-            <p className="text-xs text-muted-theme">
-              Dica: atalho <strong>Alt + P</strong> pausa ou retoma o cronômetro de qualquer tela.
-            </p>
-          )}
+          <div className="space-y-3">
+            {stopwatch.subjectId ? (
+              <input
+                value={stopwatch.quickNote || ''}
+                onChange={(e) => setStopwatchNote(e.target.value)}
+                placeholder="Nota rápida / ponto de parada durante a sessão (já preenche ao salvar)..."
+                className="w-full rounded-2xl subtle-surface border border-theme px-4 py-2.5 text-xs"
+              />
+            ) : (
+              <p className="text-xs text-muted-theme">
+                Dica: atalho <strong>Alt + P</strong> pausa ou retoma o cronômetro de qualquer tela.
+              </p>
+            )}
+
+            {/* Atalho: Começar Revisão Cronometrada (entra nas estatísticas de horas) */}
+            <div className="rounded-2xl border border-amber-500/25 bg-amber-500/5 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                  Revisão Cronometrada (conta nas horas estudadas)
+                </p>
+                <p className="text-[11px] text-muted-theme mt-0.5">
+                  {pendingDueReviews.length > 0
+                    ? `${pendingDueReviews.length} revisão(ões) pendente(s) para hoje — escolha e comece o cronômetro.`
+                    : 'Escolha qualquer matéria para cronometrar sua revisão e salvar no histórico.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <select
+                  value={selectedReviewPickId}
+                  onChange={(e) => setSelectedReviewPickId(e.target.value)}
+                  className="rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-semibold max-w-[230px]"
+                >
+                  {pendingDueReviews.length > 0 ? (
+                    <>
+                      {pendingDueReviews.map((r) => {
+                        const sb = subjects.find((s) => s.id === r.subject_id);
+                        const tp = topics.find((t) => t.id === r.topic_id);
+                        return (
+                          <option key={r.id} value={`rev:${r.id}`}>
+                            D+{r.interval_days} · {tp?.title || sb?.name || 'Revisão'}
+                          </option>
+                        );
+                      })}
+                      <option disabled>──────────</option>
+                    </>
+                  ) : null}
+                  {subjects.map((s) => (
+                    <option key={s.id} value={`sub:${s.id}`}>
+                      Revisar: {s.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const pick =
+                      selectedReviewPickId ||
+                      (pendingDueReviews[0] ? `rev:${pendingDueReviews[0].id}` : subjects[0] ? `sub:${subjects[0].id}` : '');
+                    if (!pick) return;
+                    if (pick.startsWith('rev:')) {
+                      const revId = pick.slice(4);
+                      const revObj = pendingDueReviews.find((r) => r.id === revId);
+                      if (revObj) {
+                        const tp = topics.find((t) => t.id === revObj.topic_id);
+                        startReviewStopwatch(
+                          revObj.subject_id,
+                          revObj.topic_id,
+                          revObj.id,
+                          tp?.title || `Revisão D+${revObj.interval_days}`
+                        );
+                      }
+                    } else if (pick.startsWith('sub:')) {
+                      const subId = pick.slice(4);
+                      const sb = subjects.find((s) => s.id === subId);
+                      startReviewStopwatch(subId, null, undefined, sb?.name);
+                    }
+                  }}
+                  disabled={subjects.length === 0}
+                  className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  Começar Revisão
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 

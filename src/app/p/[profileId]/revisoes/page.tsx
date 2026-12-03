@@ -8,7 +8,7 @@ import { pushQuestionsToCloud } from '@/lib/cloudSync';
 import { DictionaryText } from '@/components/DictionaryText';
 import { useGlobal } from '@/components/GlobalProvider';
 import { addDaysISO, formatDateBR, todayISO } from '@/lib/utils';
-import { BookOpen, Layers, CheckCircle2, Sparkles, FileText, PlusCircle, Loader2, X, Trash2, RefreshCw, ArrowLeft, ArrowRight, XCircle } from 'lucide-react';
+import { BookOpen, Layers, CheckCircle2, Sparkles, FileText, PlusCircle, Loader2, X, Trash2, RefreshCw, ArrowLeft, ArrowRight, XCircle, Play, Pause } from 'lucide-react';
 
 interface QuizQuestion {
   statement: string;
@@ -40,6 +40,9 @@ export default function RevisoesPage() {
     deleteReview,
     addStudyLog,
     addErrorEntry,
+    stopwatch,
+    startStopwatch,
+    pauseStopwatch,
   } = useProfile();
   const aiName = useAiProviderName();
   const { aiJobs, runAiJob, dismissAiJob, notify } = useGlobal();
@@ -515,6 +518,52 @@ ${q.statement}`;
                   </button>
                   {!rev.completed && (
                     <>
+                      <button
+                        onClick={() => {
+                          const isThisRunning =
+                            stopwatch.running &&
+                            stopwatch.subjectId === rev.subject_id &&
+                            stopwatch.topicId === rev.topic_id;
+                          if (isThisRunning) {
+                            pauseStopwatch();
+                            return;
+                          }
+                          try {
+                            localStorage.setItem(
+                              `sf_stopwatch_review_mode_${profile?.id || 'default'}`,
+                              JSON.stringify({
+                                reviewId: rev.id,
+                                subjectId: rev.subject_id,
+                                topicId: rev.topic_id,
+                                label: topic?.title || `Revisão D+${rev.interval_days}`,
+                              })
+                            );
+                          } catch {
+                            // ignore
+                          }
+                          startStopwatch(rev.subject_id, rev.topic_id);
+                          notify(
+                            'Cronômetro de revisão iniciado! Ao terminar, clique em "Encerrar e salvar" no Ciclo para contar nas horas.',
+                            'success'
+                          );
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold inline-flex items-center gap-1"
+                        title="Iniciar cronômetro desta revisão para contar nas estatísticas de horas"
+                      >
+                        {stopwatch.running &&
+                        stopwatch.subjectId === rev.subject_id &&
+                        stopwatch.topicId === rev.topic_id ? (
+                          <>
+                            <Pause className="w-3.5 h-3.5" />
+                            Pausar
+                          </>
+                        ) : (
+                          <>
+                            <Play className="w-3.5 h-3.5 fill-current" />
+                            Cronometrar
+                          </>
+                        )}
+                      </button>
                       <button
                         onClick={() => postponeReview(rev.id, addDaysISO(today, 1))}
                         className="px-3 py-1.5 rounded-xl subtle-surface hover:opacity-85 text-xs font-semibold"

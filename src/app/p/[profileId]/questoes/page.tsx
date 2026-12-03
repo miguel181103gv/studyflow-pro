@@ -1,6 +1,6 @@
 'use client';
 
-import { getCachedBoardStyle } from '@/lib/boardStyleCache';
+import { getCachedBoardStyle, getSavedBoardProfile } from '@/lib/boardStyleCache';
 
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
@@ -18,6 +18,7 @@ import {
   Plus,
   Sparkles,
   Loader2,
+  Pencil,
   Trash2,
   X,
   CheckCircle2,
@@ -474,6 +475,19 @@ export default function QuestoesPage() {
   const [customAiBoard, setCustomAiBoard] = useState('');
 
   useEffect(() => {
+    const saved = getSavedBoardProfile(profile?.id);
+    if (saved?.board) {
+      const match = (BOARD_OPTIONS as readonly string[]).find(
+        (b) => b.toLowerCase() === saved.board.toLowerCase()
+      );
+      if (match && match !== 'Outra...') {
+        setAiBoard(match);
+      } else {
+        setAiBoard('Outra...');
+        setCustomAiBoard(saved.board);
+      }
+      return;
+    }
     const txt = `${profile?.name || ''} ${profile?.extras || ''} ${profile?.status_text || ''}`;
     if (/fgv/i.test(txt)) setAiBoard('FGV');
     else if (/cebraspe|cespe/i.test(txt)) setAiBoard('Cebraspe (Cespe)');
@@ -483,6 +497,31 @@ export default function QuestoesPage() {
   }, [profile?.id, profile?.name, profile?.extras, profile?.status_text]);
   const [rawTextInput, setRawTextInput] = useState('');
   const [converting, setConverting] = useState(false);
+  // Campos editáveis após digitalizar foto/print (antes de salvar, igual ao Caderno de Erros)
+  const [imgPreviewUrl, setImgPreviewUrl] = useState<string | null>(null);
+  const [imgHeader, setImgHeader] = useState('');
+  const [imgStatement, setImgStatement] = useState('');
+  const [imgOptions, setImgOptions] = useState<QuizOption[]>([
+    { letter: 'A', text: '' },
+    { letter: 'B', text: '' },
+    { letter: 'C', text: '' },
+    { letter: 'D', text: '' },
+    { letter: 'E', text: '' },
+  ]);
+  const [imgCorrectAnswer, setImgCorrectAnswer] = useState('');
+  const [imgPrevWrong, setImgPrevWrong] = useState('');
+  const [imgExplanation, setImgExplanation] = useState('');
+
+  // Modal de edição de questão já salva
+  const [editingQuestion, setEditingQuestion] = useState<BankQuestion | null>(null);
+  const [editSubjectId, setEditSubjectId] = useState('');
+  const [editTopicId, setEditTopicId] = useState('');
+  const [editHeader, setEditHeader] = useState('');
+  const [editStatement, setEditStatement] = useState('');
+  const [editOptions, setEditOptions] = useState<QuizOption[]>([]);
+  const [editCorrectAnswer, setEditCorrectAnswer] = useState('');
+  const [editExplanation, setEditExplanation] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
   const aiGenJobId = `questoes:${profile?.id || 'default'}`;
   const aiGenJob = aiJobs[aiGenJobId];
   const aiGenerating = aiGenJob?.status === 'running';
@@ -880,6 +919,7 @@ export default function QuestoesPage() {
         const boardExamples = boardSnap
           ? await getCachedBoardStyle({
               board: boardSnap,
+              profileId: profile?.id,
               profileName: profile?.name || '',
               subjectName: subjectNameSnap,
               onSearching: () =>
@@ -1061,11 +1101,28 @@ export default function QuestoesPage() {
     }
   }
 
-    async function handleConvertImageToQuiz(file: File) {
+  function resetImageDraft() {
+    setImgPreviewUrl(null);
+    setImgHeader('');
+    setImgStatement('');
+    setImgOptions([
+      { letter: 'A', text: '' },
+      { letter: 'B', text: '' },
+      { letter: 'C', text: '' },
+      { letter: 'D', text: '' },
+      { letter: 'E', text: '' },
+    ]);
+    setImgCorrectAnswer('');
+    setImgPrevWrong('');
+    setImgExplanation('');
+  }
+
+  async function handleConvertImageToQuiz(file: File) {
     if (!effectiveSubjectId) return;
     setConverting(true);
     try {
       const base64 = await fileToBase64(file);
+      setImgPreviewUrl(`data:${file.type || 'image/png'};base64,${base64}`);
       const res = await fetch('/api/gemini', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1081,43 +1138,162 @@ export default function QuestoesPage() {
         throw new Error(json.error || 'Não foi possível digitalizar a foto.');
       }
 
-      const created: BankQuestion = {
-        id: `q-${Date.now()}`,
-        subject_id: effectiveSubjectId,
-        topic_id: targetTopicId || null,
-        header: json.data.header || '',
-        statement: json.data.statement,
-        options: Array.isArray(json.data.options) ? json.data.options : [],
-        correct_answer: String(json.data.correct_answer || '').trim().toUpperCase(),
-        explanation: [
+      const opts: QuizOption[] = Array.isArray(json.data.options) && json.data.options.length > 0
+        ? json.data.options.map((o: { letter?: string; text?: string }, idx: number) => ({
+            letter: String(o.letter || String.fromCharCode(65 + idx)).trim().toUpperCase(),
+            text: String(o.text || '').trim(),
+          }))
+        : [
+            { letter: 'A', text: '' },
+            { letter: 'B', text: '' },
+            { letter: 'C', text: '' },
+            { letter: 'D', text: '' },
+            { letter: 'E', text: '' },
+          ];
+
+      setImgHeader(String(json.data.header || '').trim());
+      setImgStatement(String(json.data.statement || '').trim());
+      setImgOptions(opts);
+      setImgCorrectAnswer(String(json.data.correct_answer || '').trim().toUpperCase());
+      setImgPrevWrong(
+        json.data.user_wrong_answer
+          ? String(json.data.user_wrong_answer).trim().toUpperCase()
+          : ''
+      );
+      setImgExplanation(
+        [
           json.data.golden_rule ? `Regra de Ouro: ${json.data.golden_rule}` : '',
           json.data.explanation || '',
         ]
           .filter(Boolean)
-          .join('\n\n'),
-        prev_wrong_answer: json.data.user_wrong_answer
-          ? String(json.data.user_wrong_answer).trim().toUpperCase()
-          : undefined,
-        created_at: new Date().toISOString(),
-      };
-
-      const sim = findSimilarItems(created.statement, questions, (ex) => ex.statement, 'long', 1);
-      if (sim.length > 0) {
-        const proceed = window.confirm(
-          `Atenção: já existe questão parecida ou igual no seu banco:\n"${sim[0].item.statement.slice(0, 110)}..."\n\nDeseja salvar esta questão mesmo assim?`
-        );
-        if (!proceed) {
-          notify('Importação cancelada para evitar duplicidade.', 'info');
-          return;
-        }
-      }
-      saveBank([created, ...questions]);
-      setShowAddPanel(false);
-      notify('Foto transformada em questão interativa!', 'success');
+          .join('\n\n')
+      );
+      notify('Questão digitalizada! Revise ou edite os campos abaixo e clique em Salvar Questão.', 'success');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Erro ao digitalizar imagem.', 'error');
     } finally {
       setConverting(false);
+    }
+  }
+
+  function handleSaveDigitizedQuestion(e: React.FormEvent) {
+    e.preventDefault();
+    if (!effectiveSubjectId) {
+      notify('Escolha a matéria antes de salvar.', 'error');
+      return;
+    }
+    if (!imgStatement.trim()) {
+      notify('Preencha o enunciado da questão.', 'error');
+      return;
+    }
+    const cleanOptions = imgOptions
+      .map((o) => ({ letter: o.letter.trim().toUpperCase(), text: o.text.trim() }))
+      .filter((o) => o.letter && o.text);
+
+    const created: BankQuestion = {
+      id: `q-${Date.now()}`,
+      subject_id: effectiveSubjectId,
+      topic_id: targetTopicId || null,
+      header: imgHeader.trim(),
+      statement: imgStatement.trim(),
+      options: cleanOptions,
+      correct_answer: imgCorrectAnswer.trim().toUpperCase(),
+      explanation: imgExplanation.trim(),
+      prev_wrong_answer: imgPrevWrong.trim() ? imgPrevWrong.trim().toUpperCase() : undefined,
+      created_at: new Date().toISOString(),
+    };
+
+    const sim = findSimilarItems(created.statement, questions, (ex) => ex.statement, 'long', 1);
+    if (sim.length > 0) {
+      const proceed = window.confirm(
+        `Atenção: já existe questão parecida ou igual no seu banco:\n"${sim[0].item.statement.slice(0, 110)}..."\n\nDeseja salvar esta questão mesmo assim?`
+      );
+      if (!proceed) {
+        notify('Importação cancelada para evitar duplicidade.', 'info');
+        return;
+      }
+    }
+
+    saveBank([created, ...questions]);
+    resetImageDraft();
+    setShowAddPanel(false);
+    notify('Questão salva no seu banco!', 'success');
+  }
+
+  function openEditQuestionModal(q: BankQuestion) {
+    setEditingQuestion(q);
+    setEditSubjectId(q.subject_id || subjects[0]?.id || '');
+    setEditTopicId(q.topic_id || '');
+    setEditHeader(q.header || '');
+    setEditStatement(q.statement || '');
+    setEditOptions(
+      q.options && q.options.length > 0
+        ? q.options.map((o) => ({ letter: o.letter, text: o.text }))
+        : [
+            { letter: 'A', text: '' },
+            { letter: 'B', text: '' },
+            { letter: 'C', text: '' },
+            { letter: 'D', text: '' },
+            { letter: 'E', text: '' },
+          ]
+    );
+    setEditCorrectAnswer(q.correct_answer || '');
+    setEditExplanation(q.explanation || '');
+  }
+
+  async function handleSaveEditedQuestion(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingQuestion) return;
+    if (!editStatement.trim()) {
+      notify('O enunciado não pode ficar vazio.', 'error');
+      return;
+    }
+    const cleanOptions = editOptions
+      .map((o) => ({ letter: o.letter.trim().toUpperCase(), text: o.text.trim() }))
+      .filter((o) => o.letter && o.text);
+
+    setSavingEdit(true);
+    try {
+      if (editingQuestion.id.startsWith('err-')) {
+        const errId = editingQuestion.id.slice(4);
+        const existingErr = errors.find((er) => er.id === errId);
+        if (existingErr) {
+          const payload = JSON.stringify({
+            header: editHeader.trim() || undefined,
+            statement: editStatement.trim(),
+            options: cleanOptions,
+          });
+          await updateErrorEntry(errId, {
+            subject_id: editSubjectId || existingErr.subject_id,
+            topic_id: editTopicId || null,
+            question_text: `${editStatement.trim()}\n${Q_MARKER}${payload}-->`,
+            correct_answer: editCorrectAnswer.trim().toUpperCase() || existingErr.correct_answer,
+            explanation: editExplanation.trim(),
+          });
+        }
+      } else {
+        const nextBank = questions.map((item) =>
+          item.id === editingQuestion.id
+            ? {
+                ...item,
+                subject_id: editSubjectId || item.subject_id,
+                topic_id: editTopicId || null,
+                header: editHeader.trim(),
+                statement: editStatement.trim(),
+                options: cleanOptions,
+                correct_answer: editCorrectAnswer.trim().toUpperCase(),
+                explanation: editExplanation.trim(),
+              }
+            : item
+        );
+        saveBank(nextBank);
+      }
+      setEditingQuestion(null);
+      notify('Questão atualizada com sucesso!', 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Erro ao atualizar questão.', 'error');
+    } finally {
+      setSavingEdit(false);
     }
   }
 
@@ -2045,36 +2221,199 @@ ${q.statement}`;
                   </div>
                 </form>
               ) : (
-                <div className="rounded-2xl border border-dashed border-teal-500/45 p-6 text-center space-y-3">
-                  {aiGenerating ? (
-                    <div className="flex flex-col items-center gap-2 text-violet-600">
-                      <Loader2 className="w-6 h-6 animate-spin" />
-                      <p className="text-xs font-bold">
-                        Digitalizando a foto e montando o quiz...
-                      </p>
-                    </div>
-                  ) : (
-                    <>
-                      <ImageIcon className="w-8 h-8 mx-auto text-teal-600 opacity-75" />
-                      <p className="text-xs text-muted-theme">
-                        Aperte <strong>Ctrl+V</strong> para colar o print de uma questão ou escolha a imagem abaixo:
-                      </p>
-                      <label className="cursor-pointer inline-block px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold">
-                        Escolher Imagem
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            if (f) handleConvertImageToQuiz(f);
-                            e.target.value = '';
-                          }}
-                        />
+                <form onSubmit={handleSaveDigitizedQuestion} className="space-y-4">
+                  <div className="rounded-2xl border border-dashed border-teal-500/45 p-5 text-center space-y-3">
+                    {converting ? (
+                      <div className="flex flex-col items-center gap-2 text-teal-600 dark:text-teal-400 py-3">
+                        <Loader2 className="w-6 h-6 animate-spin" />
+                        <p className="text-xs font-bold">
+                          Digitalizando a foto e preenchendo os campos abaixo...
+                        </p>
+                      </div>
+                    ) : (
+                      <>
+                        {imgPreviewUrl ? (
+                          <img
+                            src={imgPreviewUrl}
+                            alt="Prévia do print da questão"
+                            className="max-h-44 mx-auto rounded-xl border border-theme object-contain shadow-sm"
+                          />
+                        ) : (
+                          <ImageIcon className="w-8 h-8 mx-auto text-teal-600 opacity-75" />
+                        )}
+                        <p className="text-xs text-muted-theme">
+                          Aperte <strong>Ctrl+V</strong> ou envie uma foto — o {aiName} digitaliza a questão e você revisa tudo antes de salvar!
+                        </p>
+                        <label className="cursor-pointer inline-block px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold">
+                          Escolher Foto / Print
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) handleConvertImageToQuiz(f);
+                              e.target.value = '';
+                            }}
+                          />
+                        </label>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Campos editáveis (preenchidos pela digitalização ou manualmente) */}
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-muted-theme mb-1">
+                        Cabeçalho / Banca (opcional)
                       </label>
-                    </>
-                  )}
-                </div>
+                      <input
+                        type="text"
+                        value={imgHeader}
+                        onChange={(e) => setImgHeader(e.target.value)}
+                        placeholder="Ex: FCC · 2024 · TRT-MG · Técnico Judiciário"
+                        className="w-full rounded-xl subtle-surface border border-theme px-3.5 py-2 text-xs"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-muted-theme mb-1">
+                        Enunciado da questão *
+                      </label>
+                      <textarea
+                        rows={4}
+                        value={imgStatement}
+                        onChange={(e) => setImgStatement(e.target.value)}
+                        placeholder="O enunciado digitalizado aparecerá aqui para você revisar ou editar..."
+                        className="w-full rounded-xl subtle-surface border border-theme px-3.5 py-2.5 text-xs leading-relaxed resize-y"
+                      />
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <label className="text-[11px] font-bold text-muted-theme">
+                          Alternativas
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setImgOptions((prev) => [
+                              ...prev,
+                              { letter: String.fromCharCode(65 + prev.length), text: '' },
+                            ])
+                          }
+                          className="text-[11px] font-bold text-teal-600 dark:text-teal-400 hover:underline"
+                        >
+                          + Alternativa
+                        </button>
+                      </div>
+                      <div className="space-y-1.5">
+                        {imgOptions.map((opt, idx) => (
+                          <div key={idx} className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              maxLength={2}
+                              value={opt.letter}
+                              onChange={(e) =>
+                                setImgOptions((prev) =>
+                                  prev.map((item, j) =>
+                                    j === idx ? { ...item, letter: e.target.value.toUpperCase() } : item
+                                  )
+                                )
+                              }
+                              className="w-10 text-center rounded-xl subtle-surface border border-theme px-2 py-2 text-xs font-bold uppercase"
+                            />
+                            <input
+                              type="text"
+                              value={opt.text}
+                              onChange={(e) =>
+                                setImgOptions((prev) =>
+                                  prev.map((item, j) =>
+                                    j === idx ? { ...item, text: e.target.value } : item
+                                  )
+                                )
+                              }
+                              placeholder={`Texto da alternativa ${opt.letter || idx + 1}`}
+                              className="flex-1 rounded-xl subtle-surface border border-theme px-3 py-2 text-xs"
+                            />
+                            {imgOptions.length > 2 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setImgOptions((prev) => prev.filter((_, j) => j !== idx))
+                                }
+                                className="p-1.5 rounded-lg text-muted-theme hover:text-rose-500"
+                                title="Remover alternativa"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-bold text-muted-theme mb-1">
+                          Alternativa que errei (opcional)
+                        </label>
+                        <input
+                          type="text"
+                          value={imgPrevWrong}
+                          onChange={(e) => setImgPrevWrong(e.target.value.toUpperCase())}
+                          placeholder="Ex: C"
+                          className="w-full rounded-xl subtle-surface border border-theme px-3.5 py-2 text-xs uppercase font-bold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-muted-theme mb-1">
+                          Gabarito correto
+                        </label>
+                        <input
+                          type="text"
+                          value={imgCorrectAnswer}
+                          onChange={(e) => setImgCorrectAnswer(e.target.value.toUpperCase())}
+                          placeholder="Ex: E"
+                          className="w-full rounded-xl subtle-surface border border-theme px-3.5 py-2 text-xs uppercase font-bold"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-muted-theme mb-1">
+                        Comentário / Explicação da questão (opcional)
+                      </label>
+                      <textarea
+                        rows={4}
+                        value={imgExplanation}
+                        onChange={(e) => setImgExplanation(e.target.value)}
+                        placeholder="Explicação do gabarito, artigo de lei ou súmula aplicável..."
+                        className="w-full rounded-xl subtle-surface border border-theme px-3.5 py-2.5 text-xs leading-relaxed resize-y"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-2 border-t border-theme">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        resetImageDraft();
+                        setShowAddPanel(false);
+                      }}
+                      className="px-4 py-2 rounded-xl subtle-surface text-xs font-bold"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={converting || !imgStatement.trim()}
+                      className="px-5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white text-xs font-bold shadow-sm"
+                    >
+                      Salvar Questão
+                    </button>
+                  </div>
+                </form>
               )}
             </div>
           )}
@@ -2213,14 +2552,24 @@ ${q.statement}`;
                               </span>
                             )}
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteQuestion(q)}
-                            className="p-1 rounded-lg hover:bg-rose-500/15 text-muted-theme hover:text-rose-600 shrink-0"
-                            title={q.id.startsWith('err-') ? 'Excluir do Caderno de Erros' : 'Excluir questão'}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => openEditQuestionModal(q)}
+                              className="p-1 rounded-lg hover:bg-teal-500/15 text-muted-theme hover:text-teal-600"
+                              title="Editar questão"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteQuestion(q)}
+                              className="p-1 rounded-lg hover:bg-rose-500/15 text-muted-theme hover:text-rose-600"
+                              title={q.id.startsWith('err-') ? 'Excluir do Caderno de Erros' : 'Excluir questão'}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
 
                         {qSub && (
@@ -2759,6 +3108,201 @@ ${q.statement}`;
               >
                 {savingManual && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 Salvar registro
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal: Editar Questão */}
+      {editingQuestion && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setEditingQuestion(null)}
+        >
+          <form
+            onSubmit={(e) => void handleSaveEditedQuestion(e)}
+            onClick={(e) => e.stopPropagation()}
+            className="card-surface rounded-3xl p-6 max-w-2xl w-full max-h-[90vh] overflow-y-auto space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-extrabold text-base">Editar Questão</h3>
+              <button
+                type="button"
+                onClick={() => setEditingQuestion(null)}
+                className="p-1.5 rounded-xl subtle-surface text-muted-theme hover:opacity-80"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-muted-theme mb-1">
+                  Matéria
+                </label>
+                <select
+                  value={editSubjectId}
+                  onChange={(e) => {
+                    setEditSubjectId(e.target.value);
+                    setEditTopicId('');
+                  }}
+                  className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-semibold"
+                >
+                  {subjects.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-muted-theme mb-1">
+                  Tópico (opcional)
+                </label>
+                <select
+                  value={editTopicId}
+                  onChange={(e) => setEditTopicId(e.target.value)}
+                  className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-semibold"
+                >
+                  <option value="">Sem tópico específico</option>
+                  {topics
+                    .filter((t) => t.subject_id === editSubjectId)
+                    .map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.title}
+                      </option>
+                    ))}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-muted-theme mb-1">
+                Cabeçalho / Banca
+              </label>
+              <input
+                type="text"
+                value={editHeader}
+                onChange={(e) => setEditHeader(e.target.value)}
+                placeholder="Ex: FCC · 2024 · TRT-MG"
+                className="w-full rounded-xl subtle-surface border border-theme px-3.5 py-2 text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-muted-theme mb-1">
+                Enunciado *
+              </label>
+              <textarea
+                rows={4}
+                value={editStatement}
+                onChange={(e) => setEditStatement(e.target.value)}
+                className="w-full rounded-xl subtle-surface border border-theme px-3.5 py-2.5 text-xs leading-relaxed resize-y"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-[11px] font-bold text-muted-theme">Alternativas</label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditOptions((prev) => [
+                      ...prev,
+                      { letter: String.fromCharCode(65 + prev.length), text: '' },
+                    ])
+                  }
+                  className="text-[11px] font-bold text-teal-600 dark:text-teal-400 hover:underline"
+                >
+                  + Alternativa
+                </button>
+              </div>
+              <div className="space-y-1.5">
+                {editOptions.map((opt, idx) => (
+                  <div key={idx} className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      maxLength={2}
+                      value={opt.letter}
+                      onChange={(e) =>
+                        setEditOptions((prev) =>
+                          prev.map((item, j) =>
+                            j === idx ? { ...item, letter: e.target.value.toUpperCase() } : item
+                          )
+                        )
+                      }
+                      className="w-10 text-center rounded-xl subtle-surface border border-theme px-2 py-2 text-xs font-bold uppercase"
+                    />
+                    <input
+                      type="text"
+                      value={opt.text}
+                      onChange={(e) =>
+                        setEditOptions((prev) =>
+                          prev.map((item, j) =>
+                            j === idx ? { ...item, text: e.target.value } : item
+                          )
+                        )
+                      }
+                      className="flex-1 rounded-xl subtle-surface border border-theme px-3 py-2 text-xs"
+                    />
+                    {editOptions.length > 2 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditOptions((prev) => prev.filter((_, j) => j !== idx))
+                        }
+                        className="p-1.5 rounded-lg text-muted-theme hover:text-rose-500"
+                        title="Remover alternativa"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-muted-theme mb-1">
+                Gabarito correto
+              </label>
+              <input
+                type="text"
+                value={editCorrectAnswer}
+                onChange={(e) => setEditCorrectAnswer(e.target.value.toUpperCase())}
+                placeholder="Ex: A, B, C, D, E"
+                className="w-full sm:w-40 rounded-xl subtle-surface border border-theme px-3.5 py-2 text-xs uppercase font-bold"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-muted-theme mb-1">
+                Comentário / Explicação da questão (opcional)
+              </label>
+              <textarea
+                rows={4}
+                value={editExplanation}
+                onChange={(e) => setEditExplanation(e.target.value)}
+                className="w-full rounded-xl subtle-surface border border-theme px-3.5 py-2.5 text-xs leading-relaxed resize-y"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-theme">
+              <button
+                type="button"
+                onClick={() => setEditingQuestion(null)}
+                className="px-4 py-2 rounded-xl subtle-surface text-xs font-bold"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={savingEdit || !editStatement.trim()}
+                className="px-5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                {savingEdit && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Salvar Alterações
               </button>
             </div>
           </form>

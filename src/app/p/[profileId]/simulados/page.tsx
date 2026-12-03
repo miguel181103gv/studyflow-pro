@@ -518,6 +518,7 @@ export default function SimuladosPage() {
       task: async () => {
         const boardExamples = await getCachedBoardStyle({
           board: boardSnap,
+          profileId: profile?.id,
           profileName: profile?.name || '',
           subjectName: plan[0]?.subject.name || '',
           onSearching: () =>

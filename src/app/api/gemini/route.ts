@@ -1579,6 +1579,39 @@ Retorne SOMENTE JSON válido:
       });
     }
 
+    if (action === 'research_board_profile') {
+      const { board = '', profileName = '', roleTitle = '' } = body;
+      const cleanBoard = String(board || '').trim();
+      if (!cleanBoard) {
+        return NextResponse.json({ ok: false, error: 'Informe o nome da banca.' }, { status: 400 });
+      }
+      const q = `${cleanBoard} ${profileName} ${roleTitle} estilo de cobrança perfil banca concurso pegadinhas lei seca jurisprudência`.trim();
+      const webHits = await searchDeepSeekWeb(q, false, 5);
+      const webBlock = webHits
+        ? `
+FONTES RECENTES DA WEB SOBRE A BANCA:
+${webHits.slice(0, 2600)}
+`
+        : '';
+
+      const prompt = `Crie um GUIA PRÁTICO E OBJETIVO (texto editável em português) explicando como a banca examinadora "${cleanBoard}" cobra nas provas${profileName ? ` (foco em ${profileName}${roleTitle ? ` - ${roleTitle}` : ''})` : ''}.${webBlock}
+
+Estruture em tópicos claros e diretos (sem floreios, pronto para ser usado como instrução na criação de questões inéditas):
+1. Formato e tamanho típicos dos enunciados (casos práticos, situações hipotéticas, texto seco ou contextualizado).
+2. Como cobra Lei Seca e literalidade (exceções, prazos, palavras-chave trocadas como "sempre/nunca", "salvo/exceto", "deverá/poderá").
+3. Como cobra Jurisprudência (Súmulas, OJs, Teses vigentes — nível de literalidade ou aplicação em caso concreto).
+4. Padrão das alternativas e pegadinhas clássicas (distratores mais usados pela ${cleanBoard}).
+5. Diretrizes práticas para elaborar questões 100% fiéis ao estilo da ${cleanBoard}.
+
+Escreva em texto limpo e fácil de editar (sem blocos de código, entre 1200 e 2400 caracteres).`;
+
+      const styleText = await callGemini([{ text: prompt }], false, false, true);
+      return NextResponse.json({
+        ok: true,
+        data: { styleText: String(styleText || '').trim() },
+      });
+    }
+
     if (action === 'generate_topic_questions') {
       const {
         subjectName = '',
@@ -1598,7 +1631,7 @@ Retorne SOMENTE JSON válido:
         : `matéria: "${subjectName}"`;
 
       const refBlock = boardExamples
-        ? `\nREFERÊNCIA REAL DA WEB (use apenas como inspiração de estilo, tamanho e pegadinhas da banca ${boardLabel}):\n${String(boardExamples).slice(0, 1200)}\n`
+        ? `\nGUIA DE ESTILO DA BANCA ${boardLabel} (SIGA RIGOROSAMENTE ESTAS DIRETRIZES AO CRIAR AS QUESTÕES):\n${String(boardExamples).slice(0, 3000)}\n`
         : '';
       const prompt = `Gere ${safeCount} questões inéditas nível REAL de prova da banca ${boardLabel}${organHint}, inspiradas no estilo de cobrança de provas anteriores dessa banca/órgão. ${topicContext}.${refBlock}
 Regras:

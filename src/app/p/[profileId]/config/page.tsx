@@ -5,6 +5,7 @@ import { useProfile } from '@/components/ProfileProvider';
 import { createClient } from '@/lib/supabase/client';
 import type { ThemeId } from '@/lib/types';
 import { STUDY_MODES, STUDY_MODE_LIST, encodeStudyModeSlug, getStudyModeId, type StudyMode } from '@/lib/studyModes';
+import { clearBoardProfile, getSavedBoardProfile, saveBoardProfile } from '@/lib/boardStyleCache';
 import {
   BACKUP_RETENTION_DAYS,
   buildBackupPayload,
@@ -30,7 +31,9 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Scale,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -120,6 +123,97 @@ export default function ConfigPage() {
   const [restoringPointId, setRestoringPointId] = useState<string | null>(null);
   const [confirmRestoreTarget, setConfirmRestoreTarget] = useState<RestorePointMeta | null>(null);
   const [pointStatusMsg, setPointStatusMsg] = useState<string | null>(null);
+
+  // Banca Examinadora & Estilo de Cobrança (usado para gerar questões e simulados)
+  const BOARD_PRESETS = ['FCC', 'FGV', 'Cebraspe (Cespe)', 'Cesgranrio', 'Vunesp'] as const;
+  const [boardName, setBoardName] = useState('FCC');
+  const [boardStyleText, setBoardStyleText] = useState('');
+  const [boardUpdatedAt, setBoardUpdatedAt] = useState<number | null>(null);
+  const [researchingBoard, setResearchingBoard] = useState(false);
+  const [boardMsg, setBoardMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!profile?.id) return;
+    const saved = getSavedBoardProfile(profile.id);
+    if (saved) {
+      setBoardName(saved.board || 'FCC');
+      setBoardStyleText(saved.styleText || '');
+      setBoardUpdatedAt(saved.updatedAt || null);
+      return;
+    }
+    const txt = `${profile.name || ''} ${profile.extras || ''} ${profile.status_text || ''}`;
+    if (/fgv/i.test(txt)) setBoardName('FGV');
+    else if (/cebraspe|cespe/i.test(txt)) setBoardName('Cebraspe (Cespe)');
+    else if (/cesgranrio|caixa|banco do brasil/i.test(txt)) setBoardName('Cesgranrio');
+    else if (/vunesp/i.test(txt)) setBoardName('Vunesp');
+    else setBoardName('FCC');
+  }, [profile?.id, profile?.name, profile?.extras, profile?.status_text]);
+
+  async function handleResearchBoardStyle() {
+    const cleanBoard = boardName.trim();
+    if (!cleanBoard) {
+      setBoardMsg({ ok: false, text: 'Informe o nome da banca antes de pesquisar.' });
+      return;
+    }
+    setResearchingBoard(true);
+    setBoardMsg(null);
+    try {
+      const res = await fetch('/api/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'research_board_profile',
+          board: cleanBoard,
+          profileName: profile?.name || '',
+          roleTitle: profile?.role_title || '',
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok || !json.data?.styleText) {
+        throw new Error(json.error || 'Não foi possível pesquisar o estilo dessa banca agora.');
+      }
+      setBoardStyleText(String(json.data.styleText));
+      setBoardMsg({
+        ok: true,
+        text: 'Estilo pesquisado pelo DeepSeek! Você pode revisar/editar o texto abaixo e clicar em "Salvar estilo da banca".',
+      });
+    } catch (err) {
+      setBoardMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Erro ao pesquisar estilo da banca.',
+      });
+    } finally {
+      setResearchingBoard(false);
+    }
+  }
+
+  function handleSaveBoardStyle(e: React.FormEvent) {
+    e.preventDefault();
+    if (!profile?.id) return;
+    const cleanBoard = boardName.trim() || 'FCC';
+    const cleanText = boardStyleText.trim();
+    if (!cleanText) {
+      setBoardMsg({
+        ok: false,
+        text: 'Pesquise com o DeepSeek ou cole um texto explicando o estilo da banca antes de salvar.',
+      });
+      return;
+    }
+    const saved = saveBoardProfile(profile.id, cleanBoard, cleanText);
+    setBoardUpdatedAt(saved.updatedAt);
+    setBoardMsg({
+      ok: true,
+      text: `Estilo da banca "${cleanBoard}" salvo! Todas as próximas gerações de Questões e Simulados usarão esse texto automaticamente.`,
+    });
+  }
+
+  function handleClearBoardStyle() {
+    if (!profile?.id) return;
+    clearBoardProfile(profile.id);
+    setBoardStyleText('');
+    setBoardUpdatedAt(null);
+    setBoardMsg({ ok: true, text: 'Estilo personalizado limpo.' });
+  }
 
   // Definir senha de acesso para entrar sem Google (ex: iPad antigo)
   const [newPassword, setNewPassword] = useState('');
@@ -438,6 +532,126 @@ export default function ConfigPage() {
           >
             {savingPassword && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
             Salvar Senha de Acesso
+          </button>
+        </div>
+      </form>
+
+      {/* Banca Examinadora & Estilo de Cobrança */}
+      <form onSubmit={handleSaveBoardStyle} className="card-surface rounded-3xl p-6 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0 mt-0.5">
+              <Scale className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-bold text-base">Banca Examinadora &amp; Estilo de Cobrança</h2>
+                {boardUpdatedAt && boardStyleText.trim() && (
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1">
+                    <CheckCircle2 className="w-3 h-3" />
+                    Ativo · {boardName} ({formatRelativeBR(boardUpdatedAt)})
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-muted-theme mt-1">
+                Defina a banca do seu concurso uma única vez. Você pode pedir para o DeepSeek pesquisar e montar um guia editável, ou colar diretamente seu próprio texto — ele será usado automaticamente em todas as gerações de Questões e Simulados.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {BOARD_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setBoardName(preset)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+                  boardName.trim().toLowerCase() === preset.toLowerCase()
+                    ? 'bg-teal-600 text-white border-teal-600'
+                    : 'subtle-surface border-theme hover:border-teal-500/50'
+                }`}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <input
+              type="text"
+              value={boardName}
+              onChange={(e) => setBoardName(e.target.value)}
+              placeholder="Nome da banca (ex: FCC, FGV, Cebraspe, Vunesp...)"
+              className="flex-1 rounded-xl subtle-surface border border-theme px-3.5 py-2.5 text-xs font-semibold"
+            />
+            <button
+              type="button"
+              onClick={() => void handleResearchBoardStyle()}
+              disabled={researchingBoard || !boardName.trim()}
+              className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-sm shrink-0"
+            >
+              {researchingBoard ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5" />
+              )}
+              {researchingBoard ? 'Pesquisando com DeepSeek...' : 'Pesquisar estilo com DeepSeek'}
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <label className="text-xs font-bold text-muted-theme">
+              Como a banca cobra (editável — edite o texto gerado ou cole o seu próprio)
+            </label>
+            <span className="text-[11px] text-muted-theme">
+              {boardStyleText.length} caracteres
+            </span>
+          </div>
+          <textarea
+            rows={9}
+            value={boardStyleText}
+            onChange={(e) => setBoardStyleText(e.target.value)}
+            placeholder="Clique em 'Pesquisar estilo com DeepSeek' acima para gerar automaticamente, ou cole aqui um texto explicando como sua banca cobra (ex: literalidade da lei seca, súmulas do TST, pegadinhas típicas, tamanho dos enunciados...)."
+            className="w-full rounded-2xl subtle-surface border border-theme px-4 py-3 text-xs leading-relaxed resize-y"
+          />
+        </div>
+
+        {boardMsg && (
+          <div
+            className={`rounded-2xl px-4 py-2.5 text-xs font-semibold border ${
+              boardMsg.ok
+                ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
+                : 'bg-rose-500/10 border-rose-500/25 text-rose-700 dark:text-rose-300'
+            }`}
+          >
+            {boardMsg.text}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {boardStyleText.trim() ? (
+            <button
+              type="button"
+              onClick={handleClearBoardStyle}
+              className="px-3.5 py-2 rounded-xl subtle-surface border border-theme hover:text-rose-500 text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Limpar estilo
+            </button>
+          ) : (
+            <span />
+          )}
+          <button
+            type="submit"
+            disabled={!boardStyleText.trim()}
+            className="px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm"
+          >
+            <Check className="w-3.5 h-3.5" />
+            Salvar estilo da banca
           </button>
         </div>
       </form>
