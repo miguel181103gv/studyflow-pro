@@ -64,6 +64,7 @@ export default function DashboardPage() {
   const studyMode = getStudyMode(profile);
   const [showRaioX, setShowRaioX] = useState(false);
   const [showConsistency, setShowConsistency] = useState(false);
+  const [showAllPlanReviews, setShowAllPlanReviews] = useState(false);
   const [chartSubjectFilter, setChartSubjectFilter] = useState('');
   const [chartDaysFilter, setChartDaysFilter] = useState<number | 'ALL'>(7);
   const [selectedDayISO, setSelectedDayISO] = useState<string | null>(null);
@@ -295,6 +296,24 @@ export default function DashboardPage() {
           }
         }
 
+        const todayBlocksResolved = blocks
+          .filter((b) => b.date === today)
+          .map((b) => {
+            const subObj = subjects.find((s) => s.id === b.subjectId);
+            if (!subObj) return null;
+            const nextTopics = topics
+              .filter((t) => t.subject_id === subObj.id && !t.studied && isMain(t.title))
+              .slice(0, 2);
+            return {
+              id: b.id,
+              subject: subObj,
+              minutes: b.minutes,
+              done: b.done,
+              plannedTopics: nextTopics,
+            };
+          })
+          .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
         const nextBlk =
           blocks.find((b) => !b.done && b.date === today) ||
           blocks.filter((b) => !b.done && b.date > today).sort((a, b) => a.date.localeCompare(b.date))[0];
@@ -313,6 +332,7 @@ export default function DashboardPage() {
                   : `Próximo da Agenda (${formatDateBR(nextBlk.date).slice(0, 5)})`,
               minutes: nextBlk.minutes,
               plannedTopics: nextTopics,
+              todayBlocks: todayBlocksResolved,
             };
           }
         }
@@ -342,6 +362,17 @@ export default function DashboardPage() {
       badge: 'Próximo estudo do ciclo',
       minutes: nextInCycle.cycle_hours * 60 + nextInCycle.cycle_minutes,
       plannedTopics: nextTopics,
+      todayBlocks: [
+        {
+          id: `cycle-today-${nextInCycle.id}`,
+          subject: nextInCycle,
+          minutes: nextInCycle.cycle_hours * 60 + nextInCycle.cycle_minutes,
+          done: false,
+          plannedTopics: topics
+            .filter((t) => t.subject_id === nextInCycle.id && !t.studied && isMain(t.title))
+            .slice(0, 2),
+        },
+      ],
     };
   })();
 
@@ -549,6 +580,23 @@ export default function DashboardPage() {
       <div className="space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
+            <p className="text-[11px] font-bold uppercase tracking-widest text-muted-theme mb-1">
+              {(() => {
+                try {
+                  const [y, m, d] = today.split('-').map(Number);
+                  return new Intl.DateTimeFormat('pt-BR', {
+                    weekday: 'long',
+                    day: 'numeric',
+                    month: 'long',
+                    year: 'numeric',
+                  })
+                    .format(new Date(y, m - 1, d))
+                    .toUpperCase();
+                } catch {
+                  return formatDateBR(today);
+                }
+              })()}
+            </p>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
               {getGreeting()}{userEmail ? `, ${userEmail.split('@')[0].replace(/[0-9._-]+/g, ' ').trim().split(' ')[0].replace(/^./, (c) => c.toUpperCase())}` : ''}
             </h1>
@@ -748,83 +796,307 @@ export default function DashboardPage() {
         )}
       </div>
 
-      {/* 3. PENDÊNCIAS DE HOJE (REVISÕES ATRASADAS + HOJE + FLASHCARDS) */}
-      {dueReviews.length > 0 || dueFlashcards.length > 0 ? (
-        <div className="card-surface rounded-3xl p-5 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <h2 className="font-bold text-base flex items-center gap-2">
-              <Calendar className="w-5 h-5 text-amber-500" />
-              Pendências de Hoje
-              {overdueReviews.length > 0 && (
-                <span className="text-xs px-2.5 py-0.5 rounded-full bg-rose-500/15 text-rose-600 font-bold">
-                  {overdueReviews.length} atrasada(s)
+      {/* 3. PROGRESSO DO EDITAL + SEU PLANO DE HOJE (LINHA DO TEMPO EDITORIAL) */}
+      {(() => {
+        const totalTopicsAll = topics.length;
+        const studiedTopicsAll = topics.filter((t) => t.studied).length;
+        const editalPct =
+          totalTopicsAll > 0 ? Math.round((studiedTopicsAll / totalTopicsAll) * 100) : 0;
+        const allSecs = studyLogs.reduce((a, b) => a + b.duration_seconds, 0);
+        const allQ = studyLogs.reduce((a, b) => a + b.questions_total, 0);
+        const allC = studyLogs.reduce((a, b) => a + b.questions_correct, 0);
+        const allAcc = allQ > 0 ? calcAccuracy(allC, allQ) : null;
+        const masteredCount = topics.filter((t) => {
+          if (!t.studied) return false;
+          const tLogs = studyLogs.filter((l) => l.topic_id === t.id);
+          const tq = tLogs.reduce((a, b) => a + b.questions_total, 0);
+          const tc = tLogs.reduce((a, b) => a + b.questions_correct, 0);
+          return tq >= 5 && calcAccuracy(tc, tq) >= targetAcc;
+        }).length;
+        const dominioPct =
+          totalTopicsAll > 0 ? Math.round((masteredCount / totalTopicsAll) * 100) : 0;
+
+        const todayBlocks = recommendedStudy?.todayBlocks || [];
+        const todayManualTasks = agendaItems.filter((it) => it.date === today);
+        const visibleReviews = showAllPlanReviews ? dueReviews : dueReviews.slice(0, 3);
+        const hiddenReviewsCount = Math.max(0, dueReviews.length - 3);
+
+        const totalPlanActivities =
+          dueReviews.length + todayBlocks.length + todayManualTasks.length + (dueFlashcards.length > 0 ? 1 : 0);
+        const completedPlanActivities =
+          todayBlocks.filter((b) => b.done).length + todayManualTasks.filter((t) => t.done).length;
+        const totalPlanMinutes =
+          todayBlocks.reduce((acc, b) => acc + (b.minutes || 0), 0) +
+          (dueReviews.length > 0 ? Math.min(45, dueReviews.length * 10) : 0);
+        const planTimeLabel =
+          totalPlanMinutes >= 60
+            ? `${Math.floor(totalPlanMinutes / 60)}h${totalPlanMinutes % 60 > 0 ? ` ${totalPlanMinutes % 60}m` : ''}`
+            : `${totalPlanMinutes} min`;
+
+        return (
+          <div className="space-y-4">
+            {/* Faixa Editorial de Progresso do Edital */}
+            <div className="card-surface rounded-3xl p-5 sm:p-6 space-y-4">
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-muted-theme">
+                  Edital — {profile?.name || 'Seu Plano'}
+                </p>
+                <div className="flex items-end justify-between gap-3 flex-wrap">
+                  <span className="text-4xl font-extrabold tracking-tight leading-none">
+                    {editalPct}%
+                  </span>
+                  <span className="text-xs font-semibold text-muted-theme">
+                    {studiedTopicsAll} de {totalTopicsAll} tópicos vistos
+                  </span>
+                </div>
+                <div className="h-2.5 w-full rounded-full subtle-surface overflow-hidden flex">
+                  <div
+                    className="h-full bg-teal-600 transition-all"
+                    style={{ width: `${dominioPct}%` }}
+                    title={`Domínio: ${dominioPct}%`}
+                  />
+                  <div
+                    className="h-full bg-teal-400/50 transition-all"
+                    style={{ width: `${Math.max(0, editalPct - dominioPct)}%` }}
+                    title={`Vistos: ${editalPct}%`}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-theme/70">
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-xl subtle-surface flex items-center justify-center text-muted-theme shrink-0">
+                    <Clock className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <p className="text-base font-extrabold leading-tight">
+                      {formatDurationHM(allSecs)}
+                    </p>
+                    <p className="text-[11px] text-muted-theme">de estudo registrado</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-3 sm:border-l sm:border-theme/70 sm:pl-4">
+                  <div className="w-9 h-9 rounded-xl subtle-surface flex items-center justify-center text-muted-theme shrink-0">
+                    <Target className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <p className="text-base font-extrabold leading-tight">
+                      {allAcc !== null ? `${allAcc}%` : '—'}
+                    </p>
+                    <p className="text-[11px] text-muted-theme">
+                      {allAcc !== null ? `de acertos (${allC}/${allQ} q)` : 'de acertos: registre questões'}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-3 sm:border-l sm:border-theme/70 sm:pl-4">
+                  <div className="w-9 h-9 rounded-xl subtle-surface flex items-center justify-center text-muted-theme shrink-0">
+                    <Layers className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <p className="text-base font-extrabold leading-tight">{dominioPct}%</p>
+                    <p className="text-[11px] text-muted-theme">de domínio (≥ {targetAcc}%)</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Cartão "Seu plano de hoje" (Linha do Tempo) */}
+            <div className="card-surface rounded-3xl p-5 sm:p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-extrabold tracking-tight">Seu plano de hoje</h2>
+                <span className="text-xs font-semibold text-muted-theme">
+                  {completedPlanActivities} de {totalPlanActivities} atividades
+                  {totalPlanMinutes > 0 ? ` · ${planTimeLabel}` : ''}
                 </span>
+              </div>
+
+              {totalPlanActivities === 0 ? (
+                <p className="text-xs text-muted-theme py-2">
+                  Nenhuma pendência ou bloco agendado para hoje — aproveite para adiantar uma matéria na Agenda ou seguir seu Ciclo!
+                </p>
+              ) : (
+                <div className="relative pl-6 space-y-4 before:content-[''] before:absolute before:left-[9px] before:top-2 before:bottom-2 before:w-px before:bg-[var(--border-main)]">
+                  {/* Revisões do dia / atrasadas */}
+                  {visibleReviews.map((r) => {
+                    const tp = topics.find((t) => t.id === r.topic_id);
+                    const sb = subjects.find((s) => s.id === r.subject_id);
+                    const isOverdue = r.due_date < today;
+                    return (
+                      <div key={r.id} className="relative flex items-start justify-between gap-3">
+                        <button
+                          type="button"
+                          onClick={() => completeReview(r.id)}
+                          title="Marcar revisão como concluída"
+                          className={`absolute -left-6 top-0.5 w-5 h-5 rounded-full border-2 bg-[var(--bg-card)] flex items-center justify-center transition hover:border-teal-500 ${
+                            isOverdue ? 'border-rose-400' : 'border-slate-300 dark:border-slate-600'
+                          }`}
+                        />
+                        <div className="min-w-0">
+                          <Link
+                            href={`/p/${profile?.id}/questoes?subject=${encodeURIComponent(r.subject_id)}&topic=${encodeURIComponent(r.topic_id)}`}
+                            className="text-sm font-bold hover:text-teal-500 hover:underline transition block truncate"
+                          >
+                            Revisão D+{r.interval_days}
+                          </Link>
+                          <p className="text-xs text-muted-theme truncate">
+                            {tp?.title || 'Tópico'} {sb ? `· ${sb.name}` : ''}
+                          </p>
+                        </div>
+                        <span
+                          className={`text-[11px] font-semibold shrink-0 ${
+                            isOverdue ? 'text-rose-500 font-bold' : 'text-muted-theme'
+                          }`}
+                        >
+                          {isOverdue ? `atrasada (${formatDateBR(r.due_date).slice(0, 5)})` : 'revisão'}
+                        </span>
+                      </div>
+                    );
+                  })}
+
+                  {hiddenReviewsCount > 0 && (
+                    <div className="pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setShowAllPlanReviews((v) => !v)}
+                        className="text-xs font-bold text-teal-600 dark:text-teal-400 underline underline-offset-2 hover:opacity-80"
+                      >
+                        {showAllPlanReviews
+                          ? 'mostrar menos revisões'
+                          : `mais ${hiddenReviewsCount} ${hiddenReviewsCount === 1 ? 'revisão' : 'revisões'}`}
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Flashcards vencidos hoje */}
+                  {dueFlashcards.length > 0 && (
+                    <div className="relative flex items-start justify-between gap-3">
+                      <span className="absolute -left-6 top-0.5 w-5 h-5 rounded-full border-2 border-indigo-400 bg-[var(--bg-card)]" />
+                      <div className="min-w-0">
+                        <Link
+                          href={`/p/${profile?.id}/flashcards`}
+                          className="text-sm font-bold hover:text-teal-500 hover:underline transition"
+                        >
+                          Revisar Flashcards
+                        </Link>
+                        <p className="text-xs text-muted-theme">
+                          {dueFlashcards.length} flashcard(s) vencido(s) hoje
+                        </p>
+                      </div>
+                      <Link
+                        href={`/p/${profile?.id}/flashcards`}
+                        className="text-xs font-bold text-teal-600 dark:text-teal-400 hover:underline shrink-0"
+                      >
+                        começar
+                      </Link>
+                    </div>
+                  )}
+
+                  {/* Blocos de estudo de hoje */}
+                  {todayBlocks.map((blk) => {
+                    const firstTp = blk.plannedTopics[0];
+                    const durLabel =
+                      blk.minutes >= 60
+                        ? `${Math.floor(blk.minutes / 60)}h${blk.minutes % 60 > 0 ? ` ${blk.minutes % 60}m` : ''}`
+                        : `${blk.minutes} min`;
+                    return (
+                      <div key={blk.id} className="relative flex items-start justify-between gap-3">
+                        <span
+                          className={`absolute -left-6 top-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center ${
+                            blk.done
+                              ? 'bg-emerald-500 border-emerald-500 text-white'
+                              : 'border-slate-300 dark:border-slate-600 bg-[var(--bg-card)]'
+                          }`}
+                        >
+                          {blk.done && <CheckCircle2 className="w-3.5 h-3.5" />}
+                        </span>
+                        <div className="min-w-0">
+                          <p className={`text-sm font-bold truncate ${blk.done ? 'line-through opacity-60' : ''}`}>
+                            {blk.subject.name}
+                          </p>
+                          <p className="text-xs text-muted-theme truncate">
+                            {blk.plannedTopics.length > 0
+                              ? blk.plannedTopics.map((t) => t.title).join(' · ')
+                              : 'Sessão do ciclo de estudos'}
+                          </p>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <p className="text-[11px] font-semibold text-muted-theme">{durLabel}</p>
+                          {!blk.done && (
+                            <button
+                              type="button"
+                              onClick={() => startStopwatch(blk.subject.id, firstTp?.id || null)}
+                              className="text-xs font-extrabold text-teal-600 dark:text-teal-400 hover:underline"
+                            >
+                              começar
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {/* Tarefas / metas manuais da Agenda de hoje */}
+                  {todayManualTasks.map((task) => (
+                    <div key={task.id} className="relative flex items-start justify-between gap-3">
+                      <span
+                        className={`absolute -left-6 top-0.5 w-5 h-5 rounded-full border-2 ${
+                          task.done
+                            ? 'bg-emerald-500 border-emerald-500'
+                            : 'border-slate-300 dark:border-slate-600 bg-[var(--bg-card)]'
+                        }`}
+                      />
+                      <div className="min-w-0">
+                        <p className={`text-sm font-bold truncate ${task.done ? 'line-through opacity-60' : ''}`}>
+                          {task.text}
+                        </p>
+                        <p className="text-xs text-muted-theme">Meta na Agenda</p>
+                      </div>
+                      <span className="text-[11px] text-muted-theme shrink-0">hoje</span>
+                    </div>
+                  ))}
+                </div>
               )}
-            </h2>
-            <div className="flex items-center gap-3 text-xs font-bold">
-              {dueFlashcards.length > 0 && (
-                <Link
-                  href={`/p/${profile?.id}/flashcards`}
-                  className="text-teal-700 dark:text-teal-300 hover:underline inline-flex items-center gap-1"
-                >
-                  <Layers className="w-3.5 h-3.5" />
-                  {dueFlashcards.length} flashcard(s) hoje →
-                </Link>
-              )}
-              <Link
-                href={`/p/${profile?.id}/revisoes`}
-                className="text-muted-theme hover:underline"
-              >
-                Ver todas
-              </Link>
+
+              {/* Ações inferiores do plano de hoje */}
+              <div className="pt-2 space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {nextStudySubject && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const firstPendingBlock = todayBlocks.find((b) => !b.done);
+                        startStopwatch(
+                          firstPendingBlock?.subject.id || nextStudySubject.id,
+                          firstPendingBlock?.plannedTopics[0]?.id || null
+                        );
+                      }}
+                      className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-2 shadow-sm transition"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      Iniciar sessão de estudos
+                    </button>
+                  )}
+                  <Link
+                    href={`/p/${profile?.id}/agenda`}
+                    className="px-4 py-2.5 rounded-xl subtle-surface border border-theme hover:border-teal-500/50 text-xs font-bold inline-flex items-center gap-1.5 transition"
+                  >
+                    <Calendar className="w-3.5 h-3.5" />
+                    Ver semana
+                  </Link>
+                </div>
+                <div>
+                  <Link
+                    href={`/p/${profile?.id}/agenda`}
+                    className="text-xs font-semibold text-teal-600 dark:text-teal-400 hover:underline"
+                  >
+                    Dia apertado? Ajustar a rotina
+                  </Link>
+                </div>
+              </div>
             </div>
           </div>
-
-          {dueReviews.length > 0 && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-              {dueReviews.slice(0, 4).map((r) => {
-                const t = topics.find((tp) => tp.id === r.topic_id);
-                const s = subjects.find((sb) => sb.id === r.subject_id);
-                const isOverdue = r.due_date < today;
-                return (
-                  <div
-                    key={r.id}
-                    className={`rounded-2xl p-3.5 flex items-center justify-between gap-3 border ${
-                      isOverdue
-                        ? 'bg-rose-500/8 border-rose-500/25'
-                        : 'subtle-surface border-transparent'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm font-bold truncate">{t?.title || 'Tópico'}</p>
-                      <p className="text-xs text-muted-theme">
-                        {s?.name} · Revisão {r.interval_days}d
-                        {isOverdue ? ` · Atrasada (${formatDateBR(r.due_date)})` : ' · Para hoje'}
-                      </p>
-                    </div>
-                    <button
-                      onClick={() => completeReview(r.id)}
-                      className="px-3.5 py-2 rounded-xl card-surface hover:bg-teal-600 hover:text-white text-xs font-bold shrink-0 border border-theme"
-                    >
-                      Concluir
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      ) : (
-        <div className="card-surface rounded-2xl px-5 py-3.5 flex items-center justify-between gap-3 text-xs">
-          <span className="flex items-center gap-2 font-semibold text-emerald-700 dark:text-emerald-300">
-            <CheckCircle2 className="w-4 h-4" />
-            Nenhuma revisão ou flashcard pendente hoje — foco livre no seu ciclo!
-          </span>
-          <Link href={`/p/${profile?.id}/revisoes`} className="font-bold text-muted-theme hover:underline">
-            Ver agenda
-          </Link>
-        </div>
-      )}
+        );
+      })()}
 
             {/* TAREFAS, AULAS, TRABALHOS E PROVAS (FACULDADE / ESCOLA) */}
       {studyMode.showAgendaTasksHighlight && (

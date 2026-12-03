@@ -214,6 +214,7 @@ export default function AgendaPage() {
   const [cursorDate, setCursorDate] = useState(today);
   const [moveTargetBlock, setMoveTargetBlock] = useState<ScheduledBlock | null>(null);
   const [moveToDate, setMoveToDate] = useState(today);
+  const [moveKeepTogether, setMoveKeepTogether] = useState(false);
   const [inspectDayIso, setInspectDayIso] = useState<string | null>(null);
 
   // Store completo (começa VAZIO até o usuário montar cronograma / cadastrar aulas / provas)
@@ -878,8 +879,23 @@ export default function AgendaPage() {
     }));
   }
 
-  function confirmMoveBlock() {
-    if (!moveTargetBlock || !activePlan || !moveToDate) return;
+  function moveBlockToDate(block: ScheduledBlock, targetDate: string, keepTogether = false) {
+    if (!activePlan || !targetDate) return;
+    const nextOverrides: Record<string, string> = {
+      ...(activePlan.movedOverrides || {}),
+      [block.id]: targetDate,
+    };
+
+    if (keepTogether) {
+      updateActivePlan((p) => ({ ...p, movedOverrides: nextOverrides }));
+      setMoveTargetBlock(null);
+      notify(
+        `${block.name} movida para ${formatDateBR(targetDate)} (mantendo os outros blocos do dia).`,
+        'success'
+      );
+      return;
+    }
+
     const fixedPerDay = Number(activePlan.subjectsPerDay || 0);
     const getDayCapacity = (iso: string) => {
       const dow = parseISO(iso).getDay();
@@ -899,20 +915,14 @@ export default function AgendaPage() {
       return fromIso;
     };
 
-    const nextOverrides: Record<string, string> = {
-      ...(activePlan.movedOverrides || {}),
-      [moveTargetBlock.id]: moveToDate,
-    };
-
-    // Constrói mapa de blocos pendentes por data a partir de moveToDate e empurra excedentes em cascata!
     const pendingFromTarget = scheduledBlocks
       .filter((b) => !b.done)
       .map((b) => ({
         id: b.id,
-        date: b.id === moveTargetBlock.id ? moveToDate : b.date,
-        isMoved: b.id === moveTargetBlock.id,
+        date: b.id === block.id ? targetDate : b.date,
+        isMoved: b.id === block.id,
       }))
-      .filter((b) => b.date >= moveToDate);
+      .filter((b) => b.date >= targetDate);
 
     const byDate = new Map<string, { id: string; isMoved: boolean }[]>();
     for (const item of pendingFromTarget) {
@@ -920,20 +930,17 @@ export default function AgendaPage() {
       byDate.get(item.date)!.push({ id: item.id, isMoved: item.isMoved });
     }
 
-    // Garante que o bloco movido fique com prioridade no dia escolhido e empurra os excedentes para frente
-    let cursor = moveToDate;
+    let cursor = targetDate;
     let overflowCount = 0;
     for (let guard = 0; guard < 90; guard++) {
       const list = byDate.get(cursor);
       if (list && list.length > 0) {
-        // Mantém o bloco movido primeiro no dia destino
         list.sort((a, b) => (a.isMoved === b.isMoved ? 0 : a.isMoved ? -1 : 1));
         const cap = getDayCapacity(cursor);
         if (list.length > cap) {
           const excess = list.splice(cap);
           const nextIso = nextStudyDay(addDaysISO(cursor, 1));
           if (!byDate.has(nextIso)) byDate.set(nextIso, []);
-          // Excedentes entram no início do próximo dia de estudo para manter a ordem
           byDate.set(nextIso, [...excess.map((x) => ({ ...x, isMoved: false })), ...byDate.get(nextIso)!]);
           overflowCount += excess.length;
         }
@@ -948,10 +955,15 @@ export default function AgendaPage() {
     setMoveTargetBlock(null);
     notify(
       overflowCount > 0
-        ? `Matéria movida para ${formatDateBR(moveToDate)} e os dias seguintes foram reorganizados para respeitar o limite diário!`
-        : `Matéria movida para ${formatDateBR(moveToDate)}!`,
+        ? `${block.name} movida para ${formatDateBR(targetDate)} e dias seguintes reorganizados!`
+        : `${block.name} movida para ${formatDateBR(targetDate)}!`,
       'success'
     );
+  }
+
+  function confirmMoveBlock() {
+    if (!moveTargetBlock || !moveToDate) return;
+    moveBlockToDate(moveTargetBlock, moveToDate, moveKeepTogether);
   }
 
   // Grade de Aulas handlers
@@ -1800,9 +1812,9 @@ export default function AgendaPage() {
                 </div>
               </div>
 
-              {/* Visão Semanal */}
+              {/* Visão Semanal — cards largos e confortáveis para leitura */}
               {viewMode === 'week' ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-7 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
                   {weekDays.map((iso) => {
                     const dayBlocks = scheduledBlocks.filter((b) => b.date === iso);
                     const dow = parseISO(iso).getDay();
@@ -1810,8 +1822,25 @@ export default function AgendaPage() {
                     return (
                       <div
                         key={iso}
-                        className={`card-surface rounded-2xl p-4 space-y-3 min-h-[210px] ${
-                          isToday ? 'ring-2 ring-teal-500/50' : ''
+                        onDragOver={(e) => {
+                          if (draggedAgendaBlock && draggedAgendaBlock.date !== iso) {
+                            e.preventDefault();
+                          }
+                        }}
+                        onDrop={(e) => {
+                          if (draggedAgendaBlock && draggedAgendaBlock.date !== iso) {
+                            e.preventDefault();
+                            const blk = scheduledBlocks.find((x) => x.id === draggedAgendaBlock.id);
+                            if (blk) moveBlockToDate(blk, iso, true);
+                            setDraggedAgendaBlock(null);
+                          }
+                        }}
+                        className={`card-surface rounded-2xl p-4 sm:p-5 space-y-3 min-h-[190px] transition ${
+                          isToday ? 'ring-2 ring-teal-500/60' : ''
+                        } ${
+                          draggedAgendaBlock && draggedAgendaBlock.date !== iso
+                            ? 'hover:ring-2 hover:ring-indigo-400/70'
+                            : ''
                         }`}
                       >
                         <div className="flex items-center justify-between border-b border-theme pb-1.5">
@@ -1831,7 +1860,7 @@ export default function AgendaPage() {
                             {dayBlocks.map((b, bIdx) => (
                               <div
                                 key={b.id}
-                                draggable={dayBlocks.length > 1}
+                                draggable={!b.done}
                                 onDragStart={() => setDraggedAgendaBlock({ id: b.id, date: iso })}
                                 onDragOver={(e) => {
                                   if (draggedAgendaBlock && draggedAgendaBlock.date === iso) {
@@ -1904,7 +1933,7 @@ export default function AgendaPage() {
                                     ))}
                                   </div>
                                 )}
-                                <div className="flex items-center gap-1 pt-0.5">
+                                <div className="flex flex-wrap items-center gap-1.5 pt-1">
                                   <button
                                     type="button"
                                     onClick={() => toggleBlockDone(b.id)}
@@ -1954,17 +1983,30 @@ export default function AgendaPage() {
                                       </button>
                                     </div>
                                   )}
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setMoveTargetBlock(b);
-                                      setMoveToDate(b.date);
-                                    }}
-                                    title="Mover para outro dia"
-                                    className="px-1.5 py-0.5 rounded-lg card-surface text-[10px] font-semibold ml-auto"
-                                  >
-                                    Mover
-                                  </button>
+                                  <div className="flex items-center gap-1 ml-auto">
+                                    {!b.done && b.date > today && (
+                                      <button
+                                        type="button"
+                                        onClick={() => moveBlockToDate(b, today, true)}
+                                        title="Antecipar e trazer esta matéria para hoje"
+                                        className="px-2 py-1 rounded-lg bg-teal-600/15 hover:bg-teal-600 text-teal-700 dark:text-teal-300 hover:text-white text-[10px] font-bold transition"
+                                      >
+                                        ← Hoje
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setMoveTargetBlock(b);
+                                        setMoveToDate(b.date > today ? today : b.date);
+                                        setMoveKeepTogether(b.date > today);
+                                      }}
+                                      title="Mover para qualquer data (anterior ou futura)"
+                                      className="px-2 py-1 rounded-lg card-surface border border-theme hover:border-teal-500/50 text-[10px] font-semibold transition"
+                                    >
+                                      Mover
+                                    </button>
+                                  </div>
                                 </div>
                               </div>
                             ))}
@@ -2346,12 +2388,64 @@ export default function AgendaPage() {
             <p className="text-xs text-muted-theme">
               Mover <strong>{moveTargetBlock.name}</strong> para qual data?
             </p>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setMoveToDate(today);
+                  setMoveKeepTogether(true);
+                }}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                  moveToDate === today
+                    ? 'bg-teal-600 border-teal-600 text-white'
+                    : 'subtle-surface border-theme hover:border-teal-500/50'
+                }`}
+              >
+                Hoje ({formatDateBR(today).slice(0, 5)})
+              </button>
+              <button
+                type="button"
+                onClick={() => setMoveToDate(addDaysISO(today, 1))}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                  moveToDate === addDaysISO(today, 1)
+                    ? 'bg-teal-600 border-teal-600 text-white'
+                    : 'subtle-surface border-theme hover:border-teal-500/50'
+                }`}
+              >
+                Amanhã
+              </button>
+              <button
+                type="button"
+                onClick={() => setMoveToDate(addDaysISO(moveToDate || moveTargetBlock.date, -1))}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold subtle-surface border border-theme hover:border-teal-500/50"
+              >
+                -1 dia
+              </button>
+              <button
+                type="button"
+                onClick={() => setMoveToDate(addDaysISO(moveToDate || moveTargetBlock.date, 1))}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold subtle-surface border border-theme hover:border-teal-500/50"
+              >
+                +1 dia
+              </button>
+            </div>
             <input
               type="date"
               value={moveToDate}
               onChange={(e) => setMoveToDate(e.target.value)}
               className={inputClass}
             />
+            <label className="flex items-start gap-2 text-[11px] text-muted-theme cursor-pointer">
+              <input
+                type="checkbox"
+                checked={moveKeepTogether}
+                onChange={(e) => setMoveKeepTogether(e.target.checked)}
+                className="mt-0.5 rounded accent-teal-600"
+              />
+              <span>
+                Manter junto no dia escolhido sem empurrar as outras matérias para amanhã
+              </span>
+            </label>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
