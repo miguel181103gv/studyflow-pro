@@ -538,35 +538,71 @@ export default function CicloPage() {
             </span>
           </div>
 
-          <div className="relative h-56 w-full max-w-[240px] mx-auto flex items-center justify-center">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={donutData}
-                  dataKey="value"
-                  nameKey="name"
-                  cx="50%"
-                  cy="50%"
-                  innerRadius="62%"
-                  outerRadius="88%"
-                  paddingAngle={3}
-                  cornerRadius={8}
-                  stroke="none"
-                >
-                  {donutData.map((entry, idx) => (
-                    <Cell key={idx} fill={entry.color} />
-                  ))}
-                </Pie>
-                <Tooltip content={<CycleTooltip />} />
-              </PieChart>
-            </ResponsiveContainer>
+          <div className="relative h-64 w-full max-w-[270px] mx-auto flex items-center justify-center">
+            {(() => {
+              const totalCycleSeconds = Math.max(1, totalCycleMinutes * 60);
+              const studiedInRing = Math.min(totalCycleSeconds, cycleStudiedSeconds);
+              const remainingInRing = Math.max(0, totalCycleSeconds - studiedInRing);
+              const progressRingData = [
+                { name: 'Estudado no ciclo', value: studiedInRing, color: '#0d9488' },
+                { name: 'Restante da meta', value: remainingInRing, color: 'rgba(148, 163, 184, 0.22)' },
+              ];
+              return (
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    {/* Anel externo: distribuição da meta por matéria */}
+                    <Pie
+                      data={donutData}
+                      dataKey="value"
+                      nameKey="name"
+                      cx="50%"
+                      cy="50%"
+                      startAngle={90}
+                      endAngle={-270}
+                      innerRadius="72%"
+                      outerRadius="95%"
+                      paddingAngle={2.5}
+                      cornerRadius={5}
+                      stroke="none"
+                    >
+                      {donutData.map((entry, idx) => (
+                        <Cell key={`sub-${idx}`} fill={entry.color} />
+                      ))}
+                    </Pie>
+                    {/* Anel interno: progresso visual de horas estudadas vs meta do ciclo */}
+                    <Pie
+                      data={progressRingData}
+                      dataKey="value"
+                      nameKey="name"
+                      cx="50%"
+                      cy="50%"
+                      startAngle={90}
+                      endAngle={-270}
+                      innerRadius="58%"
+                      outerRadius="66%"
+                      cornerRadius={6}
+                      stroke="none"
+                      isAnimationActive={false}
+                    >
+                      {progressRingData.map((entry, idx) => (
+                        <Cell key={`prog-${idx}`} fill={entry.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip content={<CycleTooltip />} />
+                  </PieChart>
+                </ResponsiveContainer>
+              );
+            })()}
             {/* Texto central dentro do gráfico */}
-            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-4">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-muted-theme leading-tight">
-                Meta Total
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-6">
+              <span className="text-[11px] font-semibold text-muted-theme leading-tight">
+                Estudei
               </span>
-              <span className="text-lg sm:text-xl font-extrabold leading-tight mt-0.5">
-                {Math.floor(totalCycleMinutes / 60)}h {String(totalCycleMinutes % 60).padStart(2, '0')}m
+              <span className="text-xl sm:text-2xl font-extrabold font-mono tracking-tight leading-tight mt-0.5">
+                {formatDurationHMS(cycleStudiedSeconds)}
+              </span>
+              <span className="text-[11px] font-medium text-muted-theme mt-0.5">
+                de {formatDurationHMS(totalCycleMinutes * 60)}
               </span>
             </div>
           </div>

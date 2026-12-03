@@ -116,6 +116,8 @@ export default function FlashcardsPage() {
 
   // Passo 2: Painel de criação (só abre ao clicar em "+ Adicionar")
   const [showCreatePanel, setShowCreatePanel] = useState(false);
+  const [previewCardId, setPreviewCardId] = useState<string | null>(null);
+  const [previewFlipped, setPreviewFlipped] = useState(false);
   const [createTab, setCreateTab] = useState<CreateTab>('manual');
   const [targetSubjectId, setTargetSubjectId] = useState('');
   const [targetTopicId, setTargetTopicId] = useState('');
@@ -1048,47 +1050,96 @@ export default function FlashcardsPage() {
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {deckCards.map((card) => {
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2.5">
+              {deckCards.map((card, idx) => {
                 const s = subjects.find((sb) => sb.id === card.subject_id);
                 const t = topics.find((tp) => tp.id === card.topic_id);
                 const isDue = card.due_date <= today;
                 return (
-                  <div key={card.id} className="card-surface rounded-2xl p-4 space-y-2 shadow-sm">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                            isDue
-                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                              : 'subtle-surface text-muted-theme'
-                          }`}
+                  <div
+                    key={card.id}
+                    onClick={() => {
+                      setPreviewCardId(card.id);
+                      setPreviewFlipped(false);
+                    }}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setPreviewCardId(card.id);
+                        setPreviewFlipped(false);
+                      }
+                    }}
+                    title="Clique para virar e ver o verso"
+                    className="card-surface rounded-2xl p-3.5 flex flex-col justify-between gap-2.5 shadow-sm border border-theme hover:border-teal-500/55 cursor-pointer transition"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                          <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-md subtle-surface text-muted-theme">
+                            #{idx + 1}
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                              isDue
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'subtle-surface text-muted-theme'
+                            }`}
+                          >
+                            {isDue ? 'Revisar hoje' : formatDateBR(card.due_date).slice(0, 5)}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteFlashcard(card.id);
+                          }}
+                          aria-label="Excluir flashcard"
+                          className="p-1 rounded-lg hover:bg-rose-500/15 text-muted-theme hover:text-rose-500 shrink-0"
                         >
-                          {isDue ? 'Revisar hoje' : `Próx: ${formatDateBR(card.due_date)}`}
-                        </span>
-                        {selectedDeck.type === 'course' && s && (
-                          <span className="text-[10px] font-semibold text-muted-theme">
-                            {s.name}
-                          </span>
-                        )}
-                        {selectedDeck.type !== 'topic' && t && (
-                          <span className="text-[10px] text-muted-theme truncate max-w-[180px]">
-                            · {t.title}
-                          </span>
-                        )}
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
+
+                      {(s || t) && (
+                        <p className="text-[11px] text-muted-theme truncate flex items-center gap-1.5">
+                          {s && (
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: s.color || '#0d9488' }}
+                            />
+                          )}
+                          <span className="truncate">
+                            {selectedDeck.type === 'course' && s ? s.name : ''}
+                            {selectedDeck.type === 'course' && s && t ? ' › ' : ''}
+                            {t ? t.title : selectedDeck.type !== 'course' && s ? s.name : ''}
+                          </span>
+                        </p>
+                      )}
+
+                      <p className="text-[13px] font-semibold leading-snug line-clamp-4 text-[var(--text-main)]">
+                        {card.front}
+                      </p>
+                    </div>
+
+                    <div className="pt-2 border-t border-theme/50 flex items-center justify-between gap-2 mt-auto">
+                      <span className="text-[10px] text-muted-theme font-medium">
+                        Clique p/ virar
+                      </span>
                       <button
-                        onClick={() => deleteFlashcard(card.id)}
-                        aria-label="Excluir flashcard"
-                        className="p-1 rounded-lg hover:bg-rose-500/15 text-muted-theme hover:text-rose-500"
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setPreviewCardId(card.id);
+                          setPreviewFlipped(true);
+                        }}
+                        className="px-2.5 py-1 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold transition"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        Ver verso
                       </button>
                     </div>
-                    <p className="text-sm font-semibold"><DictionaryText text={card.front} /></p>
-                    <p className="text-xs text-muted-theme border-t border-theme pt-2">
-                      <DictionaryText text={card.back} />
-                    </p>
                   </div>
                 );
               })}
@@ -1214,6 +1265,81 @@ export default function FlashcardsPage() {
           </div>
         </div>
       )}
+      {/* Modal rápido de visualização / virar flashcard */}
+      {(() => {
+        const card = previewCardId ? flashcards.find((c) => c.id === previewCardId) : null;
+        if (!card) return null;
+        const s = subjects.find((sb) => sb.id === card.subject_id);
+        const t = topics.find((tp) => tp.id === card.topic_id);
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setPreviewCardId(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="card-surface w-full max-w-lg rounded-3xl p-6 space-y-4 shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  {s && (
+                    <span
+                      className="text-[11px] font-bold px-2.5 py-0.5 rounded-full text-white shrink-0"
+                      style={{ backgroundColor: s.color || '#0d9488' }}
+                    >
+                      {s.name}
+                    </span>
+                  )}
+                  {t && <span className="text-xs text-muted-theme truncate">{t.title}</span>}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreviewCardId(null)}
+                  className="p-1.5 rounded-xl subtle-surface text-muted-theme hover:opacity-80"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="rounded-2xl subtle-surface border border-theme p-4 space-y-2">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-muted-theme">Frente</p>
+                <p className="text-sm font-semibold leading-relaxed">
+                  <DictionaryText text={card.front} />
+                </p>
+              </div>
+
+              {previewFlipped ? (
+                <div className="rounded-2xl bg-teal-500/8 border border-teal-500/30 p-4 space-y-2">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300">
+                    Verso / Resposta
+                  </p>
+                  <p className="text-sm leading-relaxed">
+                    <DictionaryText text={card.back} />
+                  </p>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setPreviewFlipped(true)}
+                  className="w-full py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold shadow-sm"
+                >
+                  Mostrar resposta (verso)
+                </button>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-theme">
+                <button
+                  type="button"
+                  onClick={() => setPreviewCardId(null)}
+                  className="px-4 py-2 rounded-xl subtle-surface text-xs font-bold"
+                >
+                  Fechar
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

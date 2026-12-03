@@ -103,6 +103,7 @@ interface StudyPlan {
   startDate: string;
   estimatedEndDate: string;
   completedBlockIds: string[];
+  ignoredSyncedBlockIds?: string[];
   movedOverrides: Record<string, string>;
 }
 
@@ -469,6 +470,21 @@ export default function AgendaPage() {
     const map: Record<string, typeof studyLogs> = {};
     for (const log of studyLogs) {
       if (!log.subject_id || !log.study_date) continue;
+      // Só marca bloco do cronograma como concluído quando há sessão real de estudo registrada no Ciclo
+      // (nunca por fazer questões avulsas, quizzes, simulados ou revisões rápidas!)
+      const mLower = (log.method || '').toLowerCase();
+      if (
+        mLower.includes('quiz') ||
+        mLower.includes('questões') ||
+        mLower.includes('questoes') ||
+        mLower.includes('revisão') ||
+        mLower.includes('revisao') ||
+        mLower.includes('simulado') ||
+        log.notes === 'Revisão Geral' ||
+        (log.duration_seconds || 0) < 300
+      ) {
+        continue;
+      }
       const key = `${log.study_date}__${log.subject_id}`;
       if (!map[key]) map[key] = [];
       map[key].push(log);
@@ -498,16 +514,18 @@ export default function AgendaPage() {
 
     const out: ScheduledBlock[] = [];
     const completedSet = new Set(activePlan.completedBlockIds || []);
+    const ignoredSyncSet = new Set(activePlan.ignoredSyncedBlockIds || []);
     const overrides = activePlan.movedOverrides || {};
     const genStart = activePlan.startDate || startOfWeekMonday(today);
     const usedLogs: Record<string, number> = {};
     const fixedPerDay = Number(activePlan.subjectsPerDay || 0);
 
     const resolveCycleSync = (id: string, finalDate: string, subjectId: string) => {
+      const isIgnored = ignoredSyncSet.has(id);
       const key = `${finalDate}__${subjectId}`;
       const list = loggedByDateSubject[key] || [];
       const used = usedLogs[key] || 0;
-      const matchedLog = used < list.length ? list[used] : undefined;
+      const matchedLog = !isIgnored && used < list.length ? list[used] : undefined;
       if (matchedLog) {
         usedLogs[key] = used + 1;
       }
@@ -836,15 +854,25 @@ export default function AgendaPage() {
     }
   }
 
-  function toggleBlockDone(blockId: string) {
+  function toggleBlockDone(blockId: string, currentlyDone?: boolean) {
     if (!activePlan) return;
     updateActivePlan((p) => {
-      const exists = p.completedBlockIds.includes(blockId);
+      const isManualDone = p.completedBlockIds.includes(blockId);
+      const shouldUndo = currentlyDone !== undefined ? currentlyDone : isManualDone;
+      const prevIgnored = p.ignoredSyncedBlockIds || [];
+      if (shouldUndo) {
+        return {
+          ...p,
+          completedBlockIds: p.completedBlockIds.filter((id) => id !== blockId),
+          ignoredSyncedBlockIds: prevIgnored.includes(blockId)
+            ? prevIgnored
+            : [...prevIgnored, blockId],
+        };
+      }
       return {
         ...p,
-        completedBlockIds: exists
-          ? p.completedBlockIds.filter((id) => id !== blockId)
-          : [...p.completedBlockIds, blockId],
+        completedBlockIds: isManualDone ? p.completedBlockIds : [...p.completedBlockIds, blockId],
+        ignoredSyncedBlockIds: prevIgnored.filter((id) => id !== blockId),
       };
     });
   }
@@ -1917,7 +1945,7 @@ export default function AgendaPage() {
                                 <div className="flex flex-wrap items-center gap-1.5 pt-1">
                                   <button
                                     type="button"
-                                    onClick={() => toggleBlockDone(b.id)}
+                                    onClick={() => toggleBlockDone(b.id, b.done)}
                                     title={b.done ? 'Desmarcar' : 'Concluir bloco'}
                                     className={`p-1 rounded-lg ${
                                       b.done
@@ -2564,7 +2592,7 @@ export default function AgendaPage() {
                       <div className="flex flex-wrap items-center gap-2 pt-1">
                         <button
                           type="button"
-                          onClick={() => toggleBlockDone(b.id)}
+                          onClick={() => toggleBlockDone(b.id, b.done)}
                           className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition ${
                             b.done
                               ? 'bg-emerald-600 text-white'
