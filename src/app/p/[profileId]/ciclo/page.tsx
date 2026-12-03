@@ -180,18 +180,16 @@ export default function CicloPage() {
     label?: string;
   } | null>(null);
 
-  // Modal dedicado de Registrar Revisão (geral por padrão, com matéria/tópico opcionais escondidos)
+  // Modal dedicado de Registrar Revisão (lista de matérias com Qtd/Acertos + tópicos recolhidos por padrão)
   const [showReviewModal, setShowReviewModal] = useState(false);
   const [revFromStopwatch, setRevFromStopwatch] = useState(false);
   const [revHours, setRevHours] = useState('0');
   const [revMinutes, setRevMinutes] = useState('30');
   const [revDate, setRevDate] = useState(() => todayISO());
-  const [revTotalQ, setRevTotalQ] = useState('0');
-  const [revCorrectQ, setRevCorrectQ] = useState('0');
   const [revNote, setRevNote] = useState('');
-  const [revShowScope, setRevShowScope] = useState(false);
-  const [revSubjectId, setRevSubjectId] = useState('');
-  const [revTopicId, setRevTopicId] = useState('');
+  const [revSubjectStats, setRevSubjectStats] = useState<Record<string, { total: string; correct: string }>>({});
+  const [revTopicStats, setRevTopicStats] = useState<Record<string, { total: string; correct: string }>>({});
+  const [revExpandedSubjects, setRevExpandedSubjects] = useState<Record<string, boolean>>({});
   const [savingRev, setSavingRev] = useState(false);
 
   useEffect(() => {
@@ -251,51 +249,86 @@ export default function CicloPage() {
       setRevMinutes('30');
     }
     setRevDate(todayISO());
-    setRevTotalQ('0');
-    setRevCorrectQ('0');
     setRevNote(fromStopwatch && stopwatch.quickNote ? stopwatch.quickNote : '');
-    if (fromStopwatch && activeReviewMode && !activeReviewMode.isGeneral && activeReviewMode.subjectId) {
-      setRevSubjectId(activeReviewMode.subjectId);
-      setRevTopicId(activeReviewMode.topicId || '');
-      setRevShowScope(true);
-    } else {
-      setRevSubjectId('');
-      setRevTopicId('');
-      setRevShowScope(false);
-    }
+    setRevSubjectStats({});
+    setRevTopicStats({});
+    setRevExpandedSubjects({});
     setShowReviewModal(true);
   }
 
   async function handleSaveReviewSession(e: React.FormEvent) {
     e.preventDefault();
     const fallbackSubId = subjects[0]?.id;
-    const chosenSubId = revSubjectId || fallbackSubId;
-    if (!chosenSubId) {
+    if (!fallbackSubId) {
       notify('Cadastre ao menos uma matéria no Edital para salvar estatísticas.', 'error');
       return;
     }
     const secs = (Number(revHours) || 0) * 3600 + (Number(revMinutes) || 0) * 60;
-    const totalQ = Math.max(0, Number(revTotalQ) || 0);
-    const correctQ = Math.min(totalQ, Math.max(0, Number(revCorrectQ) || 0));
-    if (secs <= 0 && totalQ <= 0) {
+    const periodNow = new Date().getHours() < 12 ? 'Manhã' : new Date().getHours() < 18 ? 'Tarde' : 'Noite';
+    const dateVal = revDate || todayISO();
+
+    // Monta entradas por matéria / tópico preenchidos
+    const entriesToSave: { subject_id: string; topic_id: string | null; total: number; correct: number }[] = [];
+    for (const sub of subjects) {
+      const subTopics = topics.filter((t) => t.subject_id === sub.id);
+      let topicSumTotal = 0;
+      for (const tp of subTopics) {
+        const ts = revTopicStats[tp.id];
+        const tq = Math.max(0, Number(ts?.total) || 0);
+        if (tq > 0) {
+          const tc = Math.min(tq, Math.max(0, Number(ts?.correct) || 0));
+          entriesToSave.push({ subject_id: sub.id, topic_id: tp.id, total: tq, correct: tc });
+          topicSumTotal += tq;
+        }
+      }
+      const ss = revSubjectStats[sub.id];
+      const sq = Math.max(0, Number(ss?.total) || 0);
+      if (sq > 0 && topicSumTotal === 0) {
+        const sc = Math.min(sq, Math.max(0, Number(ss?.correct) || 0));
+        entriesToSave.push({ subject_id: sub.id, topic_id: null, total: sq, correct: sc });
+      }
+    }
+
+    if (secs <= 0 && entriesToSave.length === 0) {
       notify('Informe o tempo da revisão ou a quantidade de questões feitas.', 'error');
       return;
     }
+
     setSavingRev(true);
     try {
-      const isGeneral = !revSubjectId;
-      await addStudyLog({
-        subject_id: chosenSubId,
-        topic_id: revSubjectId && revTopicId ? revTopicId : null,
-        duration_seconds: secs,
-        study_date: revDate || todayISO(),
-        period: new Date().getHours() < 12 ? 'Manhã' : new Date().getHours() < 18 ? 'Tarde' : 'Noite',
-        method: 'Revisão / Grifos',
-        questions_total: totalQ,
-        questions_correct: correctQ,
-        stop_point: revNote.trim() || (isGeneral ? 'Revisão Geral' : 'Revisão'),
-        notes: isGeneral ? 'Revisão Geral' : '',
-      });
+      if (entriesToSave.length === 0) {
+        await addStudyLog({
+          subject_id: fallbackSubId,
+          topic_id: null,
+          duration_seconds: secs,
+          study_date: dateVal,
+          period: periodNow,
+          method: 'Revisão / Grifos',
+          questions_total: 0,
+          questions_correct: 0,
+          stop_point: revNote.trim() || 'Revisão Geral',
+          notes: 'Revisão Geral',
+        });
+      } else {
+        const baseSec = Math.floor(secs / entriesToSave.length);
+        const remSec = secs % entriesToSave.length;
+        for (let i = 0; i < entriesToSave.length; i++) {
+          const item = entriesToSave[i];
+          await addStudyLog({
+            subject_id: item.subject_id,
+            topic_id: item.topic_id,
+            duration_seconds: baseSec + (i === 0 ? remSec : 0),
+            study_date: dateVal,
+            period: periodNow,
+            method: 'Revisão / Grifos',
+            questions_total: item.total,
+            questions_correct: item.correct,
+            stop_point: revNote.trim() || 'Revisão',
+            notes: '',
+          });
+        }
+      }
+
       if (revFromStopwatch && activeReviewMode?.reviewId) {
         try {
           await completeReview(activeReviewMode.reviewId);
@@ -1351,7 +1384,7 @@ export default function CicloPage() {
         </div>
       )}
 
-      {/* Modal: Registrar Revisão (Geral por padrão + Matéria/Tópico opcionais escondidos) */}
+      {/* Modal: Registrar Revisão (Lista de matérias com Qtd/Acertos + Tópicos recolhidos) */}
       {showReviewModal && (
         <div
           className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
@@ -1360,9 +1393,9 @@ export default function CicloPage() {
           <form
             onSubmit={(e) => void handleSaveReviewSession(e)}
             onClick={(e) => e.stopPropagation()}
-            className="card-surface rounded-3xl p-6 max-w-md w-full space-y-4 shadow-2xl"
+            className="card-surface rounded-3xl p-5 max-w-xl w-full max-h-[90vh] flex flex-col gap-3.5 shadow-2xl"
           >
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center">
                   <RotateCcw className="w-4 h-4" />
@@ -1383,7 +1416,7 @@ export default function CicloPage() {
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-3 gap-2 shrink-0">
               <div>
                 <label className="block text-[11px] font-bold text-muted-theme mb-1">Horas</label>
                 <input
@@ -1392,7 +1425,7 @@ export default function CicloPage() {
                   max={24}
                   value={revHours}
                   onChange={(e) => setRevHours(e.target.value)}
-                  className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-bold"
+                  className="w-full rounded-xl subtle-surface border border-theme px-3 py-1.5 text-xs font-bold"
                 />
               </div>
               <div>
@@ -1403,7 +1436,7 @@ export default function CicloPage() {
                   max={59}
                   value={revMinutes}
                   onChange={(e) => setRevMinutes(e.target.value)}
-                  className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-bold"
+                  className="w-full rounded-xl subtle-surface border border-theme px-3 py-1.5 text-xs font-bold"
                 />
               </div>
               <div>
@@ -1412,40 +1445,12 @@ export default function CicloPage() {
                   type="date"
                   value={revDate}
                   onChange={(e) => setRevDate(e.target.value)}
-                  className="w-full rounded-xl subtle-surface border border-theme px-2.5 py-2 text-xs font-semibold"
+                  className="w-full rounded-xl subtle-surface border border-theme px-2.5 py-1.5 text-xs font-semibold"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label className="block text-[11px] font-bold text-muted-theme mb-1">
-                  Questões feitas (opc.)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={revTotalQ}
-                  onChange={(e) => setRevTotalQ(e.target.value)}
-                  className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-bold"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold text-muted-theme mb-1">
-                  Acertos (opc.)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={Number(revTotalQ) || 0}
-                  value={revCorrectQ}
-                  onChange={(e) => setRevCorrectQ(e.target.value)}
-                  className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-bold"
-                />
-              </div>
-            </div>
-
-            <div>
+            <div className="shrink-0">
               <label className="block text-[11px] font-bold text-muted-theme mb-1">
                 Observação (opcional)
               </label>
@@ -1454,81 +1459,146 @@ export default function CicloPage() {
                 value={revNote}
                 onChange={(e) => setRevNote(e.target.value)}
                 placeholder="Ex: Revisão D+1/D+7, Flashcards, Caderno de Erros..."
-                className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs"
+                className="w-full rounded-xl subtle-surface border border-theme px-3 py-1.5 text-xs"
               />
             </div>
 
-            {/* Opção recolhida por padrão: vincular por matéria e opcionalmente tópico */}
-            <div className="rounded-2xl border border-theme subtle-surface p-3 space-y-2.5">
-              <button
-                type="button"
-                onClick={() => setRevShowScope((v) => !v)}
-                className="w-full flex items-center justify-between text-left text-xs font-bold text-muted-theme hover:text-[var(--text-main)]"
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  {revShowScope ? (
-                    <ChevronDown className="w-3.5 h-3.5" />
-                  ) : (
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  )}
-                  Vincular a matéria / tópico (opcional)
-                </span>
-                <span className="text-[10px] font-semibold">
-                  {revSubjectId
-                    ? subjects.find((s) => s.id === revSubjectId)?.name || 'Específica'
-                    : 'Geral'}
-                </span>
-              </button>
-
-              {revShowScope && (
-                <div className="space-y-2 pt-1">
-                  <div>
-                    <label className="block text-[11px] font-bold text-muted-theme mb-1">
-                      Matéria (deixe em branco para Geral)
-                    </label>
-                    <select
-                      value={revSubjectId}
-                      onChange={(e) => {
-                        setRevSubjectId(e.target.value);
-                        setRevTopicId('');
-                      }}
-                      className="w-full rounded-xl card-surface border border-theme px-3 py-2 text-xs font-semibold"
-                    >
-                      <option value="">Revisão Geral (sem matéria específica)</option>
-                      {subjects.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {revSubjectId && (
-                    <div>
-                      <label className="block text-[11px] font-bold text-muted-theme mb-1">
-                        Tópico (opcional)
-                      </label>
-                      <select
-                        value={revTopicId}
-                        onChange={(e) => setRevTopicId(e.target.value)}
-                        className="w-full rounded-xl card-surface border border-theme px-3 py-2 text-xs font-semibold"
-                      >
-                        <option value="">Sem tópico específico</option>
-                        {topics
-                          .filter((t) => t.subject_id === revSubjectId)
-                          .map((t) => (
-                            <option key={t.id} value={t.id}>
-                              {t.title}
-                            </option>
-                          ))}
-                      </select>
-                    </div>
-                  )}
+            {/* Lista de Matérias para colocar Questões feitas e Acertos (tópicos recolhidos por padrão) */}
+            <div className="flex-1 min-h-0 flex flex-col gap-1.5">
+              <div className="flex items-center justify-between text-[11px] font-bold text-muted-theme px-1">
+                <span>Questões por matéria (opcional — clique na seta p/ tópicos)</span>
+                <div className="flex items-center gap-2 pr-1">
+                  <span className="w-16 text-center">Feitas</span>
+                  <span className="w-16 text-center">Acertos</span>
                 </div>
-              )}
+              </div>
+
+              <div className="overflow-y-auto space-y-1.5 pr-1 max-h-[38vh]">
+                {subjects.map((sub) => {
+                  const subTopics = topics.filter((t) => t.subject_id === sub.id);
+                  const isOpen = !!revExpandedSubjects[sub.id];
+                  const ss = revSubjectStats[sub.id] || { total: '', correct: '' };
+                  const topicTotals = subTopics.reduce(
+                    (acc, tp) => {
+                      const ts = revTopicStats[tp.id];
+                      const tq = Math.max(0, Number(ts?.total) || 0);
+                      const tc = Math.min(tq, Math.max(0, Number(ts?.correct) || 0));
+                      return { total: acc.total + tq, correct: acc.correct + tc };
+                    },
+                    { total: 0, correct: 0 }
+                  );
+                  const hasTopicEntries = topicTotals.total > 0;
+
+                  return (
+                    <div key={sub.id} className="rounded-xl subtle-surface border border-theme/70 p-2 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                          {subTopics.length > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setRevExpandedSubjects((prev) => ({ ...prev, [sub.id]: !isOpen }))
+                              }
+                              className="p-0.5 rounded-md hover:bg-black/5 dark:hover:bg-white/10 text-muted-theme shrink-0"
+                              title={isOpen ? 'Recolher tópicos' : 'Expandir para registrar por tópico'}
+                            >
+                              {isOpen ? (
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              ) : (
+                                <ChevronRight className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          ) : (
+                            <span className="w-4 shrink-0" />
+                          )}
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: sub.color || '#0d9488' }}
+                          />
+                          <span className="text-xs font-semibold truncate">{sub.name}</span>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <input
+                            type="number"
+                            min={0}
+                            disabled={hasTopicEntries}
+                            value={hasTopicEntries ? String(topicTotals.total) : ss.total}
+                            onChange={(e) =>
+                              setRevSubjectStats((prev) => ({
+                                ...prev,
+                                [sub.id]: { total: e.target.value, correct: prev[sub.id]?.correct || '' },
+                              }))
+                            }
+                            placeholder="0"
+                            className="w-16 text-center rounded-lg card-surface border border-theme px-2 py-1 text-xs font-bold disabled:opacity-60"
+                          />
+                          <input
+                            type="number"
+                            min={0}
+                            disabled={hasTopicEntries}
+                            value={hasTopicEntries ? String(topicTotals.correct) : ss.correct}
+                            onChange={(e) =>
+                              setRevSubjectStats((prev) => ({
+                                ...prev,
+                                [sub.id]: { total: prev[sub.id]?.total || '', correct: e.target.value },
+                              }))
+                            }
+                            placeholder="0"
+                            className="w-16 text-center rounded-lg card-surface border border-theme px-2 py-1 text-xs font-bold disabled:opacity-60"
+                          />
+                        </div>
+                      </div>
+
+                      {isOpen && subTopics.length > 0 && (
+                        <div className="pl-5 pt-1.5 border-t border-theme/50 space-y-1">
+                          {subTopics.map((tp) => {
+                            const ts = revTopicStats[tp.id] || { total: '', correct: '' };
+                            return (
+                              <div key={tp.id} className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] text-muted-theme truncate flex-1">
+                                  {tp.title}
+                                </span>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={ts.total}
+                                    onChange={(e) =>
+                                      setRevTopicStats((prev) => ({
+                                        ...prev,
+                                        [tp.id]: { total: e.target.value, correct: prev[tp.id]?.correct || '' },
+                                      }))
+                                    }
+                                    placeholder="0"
+                                    className="w-16 text-center rounded-lg card-surface border border-theme px-2 py-0.5 text-[11px] font-semibold"
+                                  />
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={ts.correct}
+                                    onChange={(e) =>
+                                      setRevTopicStats((prev) => ({
+                                        ...prev,
+                                        [tp.id]: { total: prev[tp.id]?.total || '', correct: e.target.value },
+                                      }))
+                                    }
+                                    placeholder="0"
+                                    className="w-16 text-center rounded-lg card-surface border border-theme px-2 py-0.5 text-[11px] font-semibold"
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-theme">
+            <div className="flex justify-end gap-2 pt-2 border-t border-theme shrink-0">
               <button
                 type="button"
                 onClick={() => setShowReviewModal(false)}

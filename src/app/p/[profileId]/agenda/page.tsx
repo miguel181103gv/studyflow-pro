@@ -1104,34 +1104,16 @@ export default function AgendaPage() {
     'w-full rounded-xl bg-[var(--bg-card)] border border-slate-300 dark:border-slate-600 px-3 py-2 text-xs';
 
   return (
-    <div className="space-y-6">
-      {/* Cabeçalho + Botão Exportar para Google Agenda */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-            <CalendarDays className="w-6 h-6 text-teal-600" />
-            {isSchoolOrCollege ? 'Grade de Aulas, Provas & Cronograma' : 'Agenda & Cronogramas'}
+    <div className="space-y-3">
+      {/* Cabeçalho compacto unificado: Título + Abas + Exportar (.ics) */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-lg font-bold tracking-tight flex items-center gap-2">
+            <CalendarDays className="w-5 h-5 text-teal-600 shrink-0" />
+            {isSchoolOrCollege ? 'Grade de Aulas & Cronograma' : 'Agenda & Cronogramas'}
           </h1>
-          <p className="text-sm text-muted-theme mt-0.5">
-            {isSchoolOrCollege
-              ? 'Organize seus horários de aula com professores, provas/trabalhos e exporte para o Google Agenda.'
-              : 'Monte seu cronograma de estudos, agende provas e exporte seus eventos para o Google Agenda.'}
-          </p>
-        </div>
 
-        <button
-          type="button"
-          onClick={handleExportGoogleCalendar}
-          className="px-4 py-2.5 rounded-xl subtle-surface border border-theme hover:border-teal-500/50 text-xs font-bold inline-flex items-center gap-2 shrink-0 self-start md:self-auto"
-          title="Baixa um arquivo .ics compatível com Google Agenda (PC) e Calendário do iPhone"
-        >
-          <Download className="w-4 h-4 text-teal-600" />
-          Exportar para Google Agenda (.ics)
-        </button>
-      </div>
-
-      {/* Abas principais limpas */}
-      <div className="inline-flex flex-wrap p-1 rounded-2xl subtle-surface gap-1">
+          <div className="inline-flex flex-wrap p-0.5 rounded-xl subtle-surface gap-0.5">
         {isSchoolOrCollege && (
           <button
             type="button"
@@ -1178,8 +1160,20 @@ export default function AgendaPage() {
               : 'text-muted-theme hover:text-[var(--text-main)]'
           }`}
         >
-          <CalendarRange className="w-4 h-4" />
-          Cronograma de Estudos
+          <CalendarRange className="w-3.5 h-3.5" />
+          Cronograma
+        </button>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleExportGoogleCalendar}
+          className="px-3 py-1.5 rounded-xl subtle-surface border border-theme hover:border-teal-500/50 text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+          title="Baixa um arquivo .ics compatível com Google Agenda (PC) e Calendário do iPhone"
+        >
+          <Download className="w-3.5 h-3.5 text-teal-600" />
+          Exportar (.ics)
         </button>
       </div>
 
@@ -1690,89 +1684,39 @@ export default function AgendaPage() {
                 </div>
               </div>
 
-              {/* Sugestão inteligente de hoje (sem obrigar) */}
-              {(() => {
-                const nextTodayBlock = scheduledBlocks.find((b) => b.date === today && !b.done);
-                if (!nextTodayBlock) return null;
-                const h = Math.floor(nextTodayBlock.minutes / 60);
-                const m = nextTodayBlock.minutes % 60;
-                return (
-                  <div className="card-surface rounded-2xl p-4 border-l-4 border-l-teal-600 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300">
-                        {activePlan.followCycle
-                          ? 'Sugestão de hoje pelo seu Ciclo de Estudos'
-                          : 'Próxima matéria sugerida para hoje'}
-                      </p>
-                      <p className="text-sm font-extrabold mt-0.5 truncate">
-                        {nextTodayBlock.name}{' '}
-                        <span className="font-semibold text-muted-theme">
-                          ({h > 0 ? `${h}h` : ''}
-                          {m > 0 ? ` ${m}min` : ''})
-                        </span>
-                      </p>
-                      {nextTodayBlock.plannedTopics && nextTodayBlock.plannedTopics.length > 0 ? (
-                        <div className="mt-1.5 space-y-0.5">
-                          <p className="text-[10px] font-bold uppercase tracking-wider text-muted-theme">
-                            Tópicos previstos para esta sessão (2 por sessão):
-                          </p>
-                          {nextTodayBlock.plannedTopics.map((tp, idx) => (
-                            <p key={idx} className="text-xs font-medium text-[var(--text-main)] truncate">
-                              • {tp}
-                            </p>
-                          ))}
-                        </div>
-                      ) : (
-                        <p className="text-[11px] text-muted-theme">
-                          Apenas uma sugestão na ordem — você pode iniciar agora ou escolher outra matéria se preferir.
-                        </p>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => { const firstTitle = nextTodayBlock.plannedTopics?.[0]; const firstTp = firstTitle ? topics.find((t) => t.subject_id === nextTodayBlock.subjectId && t.title === firstTitle) : undefined; startStopwatch(nextTodayBlock.subjectId, firstTp?.id || null); if (profile?.id) router.push(`/p/${profile.id}/ciclo`); }}
-                      className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 self-start sm:self-auto"
-                    >
-                      <Play className="w-3.5 h-3.5 fill-current" />
-                      Iniciar sugestão
-                    </button>
-                  </div>
-                );
-              })()}
-
               {/* Aviso de blocos atrasados (puxar sem pular matéria) */}
               {overdueBlocks.length > 0 && (
-                <div className="rounded-2xl bg-amber-500/12 border border-amber-500/30 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div className="rounded-xl bg-amber-500/12 border border-amber-500/30 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="flex items-center gap-2 font-semibold text-amber-800 dark:text-amber-200">
-                    <AlertTriangle className="w-4 h-4 shrink-0" />
-                    Você tem {overdueBlocks.length} bloco(s) pendente(s) de dias anteriores. Puxe para frente sem pular nenhuma matéria da ordem!
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    {overdueBlocks.length} bloco(s) pendente(s) de dias anteriores.
                   </span>
                   <button
                     type="button"
                     onClick={pullOverdueForward}
-                    className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold shrink-0"
+                    className="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px] shrink-0"
                   >
                     Puxar atrasados para hoje
                   </button>
                 </div>
               )}
 
-              {/* Controles Semanal / Mensal */}
-              <div className="flex items-center justify-between gap-3 flex-wrap">
-                <div className="flex items-center gap-2">
+              {/* Barra única: Navegação (< Hoje > Mês) + Sugestão de hoje compacta + Semanal/Mensal */}
+              <div className="flex items-center justify-between gap-2.5 flex-wrap">
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() =>
                       setCursorDate(addDaysISO(cursorDate, viewMode === 'week' ? -7 : -30))
                     }
-                    className="p-2 rounded-xl card-surface"
+                    className="p-1.5 rounded-lg card-surface border border-theme"
                   >
                     <ChevronLeft className="w-4 h-4" />
                   </button>
                   <button
                     type="button"
                     onClick={() => setCursorDate(today)}
-                    className="px-3 py-1.5 rounded-xl card-surface text-xs font-bold"
+                    className="px-2.5 py-1 rounded-lg card-surface border border-theme text-xs font-bold"
                   >
                     Hoje
                   </button>
@@ -1781,7 +1725,7 @@ export default function AgendaPage() {
                     onClick={() =>
                       setCursorDate(addDaysISO(cursorDate, viewMode === 'week' ? 7 : 30))
                     }
-                    className="p-2 rounded-xl card-surface"
+                    className="p-1.5 rounded-lg card-surface border border-theme"
                   >
                     <ChevronRight className="w-4 h-4" />
                   </button>
@@ -1790,11 +1734,48 @@ export default function AgendaPage() {
                   </span>
                 </div>
 
-                <div className="inline-flex p-1 rounded-xl subtle-surface gap-1 text-xs font-bold">
+                {(() => {
+                  const nextTodayBlock = scheduledBlocks.find((b) => b.date === today && !b.done);
+                  if (!nextTodayBlock) return null;
+                  const h = Math.floor(nextTodayBlock.minutes / 60);
+                  const m = nextTodayBlock.minutes % 60;
+                  return (
+                    <div className="card-surface rounded-xl px-3 py-1.5 border-l-4 border-l-teal-600 flex items-center gap-2.5 max-w-full">
+                      <div className="min-w-0">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-teal-600 dark:text-teal-400 mr-1.5">
+                          Hoje:
+                        </span>
+                        <span className="text-xs font-extrabold truncate">
+                          {nextTodayBlock.name}
+                        </span>
+                        <span className="text-[11px] text-muted-theme ml-1">
+                          ({h > 0 ? `${h}h` : ''}{m > 0 ? `${m}m` : ''})
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const firstTitle = nextTodayBlock.plannedTopics?.[0];
+                          const firstTp = firstTitle
+                            ? topics.find((t) => t.subject_id === nextTodayBlock.subjectId && t.title === firstTitle)
+                            : undefined;
+                          startStopwatch(nextTodayBlock.subjectId, firstTp?.id || null);
+                          if (profile?.id) router.push(`/p/${profile.id}/ciclo`);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+                      >
+                        <Play className="w-3 h-3 fill-current" />
+                        Iniciar
+                      </button>
+                    </div>
+                  );
+                })()}
+
+                <div className="inline-flex p-0.5 rounded-xl subtle-surface gap-0.5 text-xs font-bold">
                   <button
                     type="button"
                     onClick={() => setViewMode('week')}
-                    className={`px-3 py-1.5 rounded-lg ${
+                    className={`px-3 py-1 rounded-lg ${
                       viewMode === 'week' ? 'bg-teal-600 text-white' : 'text-muted-theme'
                     }`}
                   >
@@ -1803,7 +1784,7 @@ export default function AgendaPage() {
                   <button
                     type="button"
                     onClick={() => setViewMode('month')}
-                    className={`px-3 py-1.5 rounded-lg ${
+                    className={`px-3 py-1 rounded-lg ${
                       viewMode === 'month' ? 'bg-teal-600 text-white' : 'text-muted-theme'
                     }`}
                   >
@@ -1814,7 +1795,7 @@ export default function AgendaPage() {
 
               {/* Visão Semanal — cards largos e confortáveis para leitura */}
               {viewMode === 'week' ? (
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
                   {weekDays.map((iso) => {
                     const dayBlocks = scheduledBlocks.filter((b) => b.date === iso);
                     const dow = parseISO(iso).getDay();
@@ -1835,7 +1816,7 @@ export default function AgendaPage() {
                             setDraggedAgendaBlock(null);
                           }
                         }}
-                        className={`card-surface rounded-2xl p-4 sm:p-5 space-y-3 min-h-[190px] transition ${
+                        className={`card-surface rounded-2xl p-3 space-y-2 min-h-[150px] transition ${
                           isToday ? 'ring-2 ring-teal-500/60' : ''
                         } ${
                           draggedAgendaBlock && draggedAgendaBlock.date !== iso
