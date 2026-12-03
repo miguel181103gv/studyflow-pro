@@ -1076,15 +1076,16 @@ export default function QuestoesPage() {
     });
   }
 
-  const parsedPreviewQuestions = useMemo(() => {
-    if (aiParsedTextQuestions && aiParsedTextQuestions.length > 0) {
-      return aiParsedTextQuestions;
-    }
-    return rawTextInput.trim() ? parseLocalTextQuestions(rawTextInput) : [];
-  }, [rawTextInput, aiParsedTextQuestions]);
+  const parsedPreviewQuestions = useMemo(
+    () => (aiParsedTextQuestions && aiParsedTextQuestions.length > 0 ? aiParsedTextQuestions : []),
+    [aiParsedTextQuestions]
+  );
 
-  async function handleFormatTextWithAi() {
-    if (!rawTextInput.trim()) return;
+  const autoFormatTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  async function handleFormatTextWithAi(overrideText?: string) {
+    const targetText = (overrideText ?? rawTextInput).trim();
+    if (!targetText) return;
     setParsingTextAi(true);
     try {
       const res = await fetch('/api/gemini', {
@@ -1092,7 +1093,7 @@ export default function QuestoesPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'parse_questions_text',
-          text: rawTextInput,
+          text: targetText,
           subjectName: effectiveSubject?.name || '',
         }),
       });
@@ -2383,32 +2384,66 @@ ${q.statement}`;
                     required
                     value={rawTextInput}
                     onChange={(e) => {
-                      setRawTextInput(e.target.value);
+                      const val = e.target.value;
+                      setRawTextInput(val);
                       setAiParsedTextQuestions(null);
                       setManualAnswers({});
+                      if (autoFormatTimerRef.current) clearTimeout(autoFormatTimerRef.current);
+                      if (val.trim().length >= 50) {
+                        autoFormatTimerRef.current = setTimeout(() => {
+                          void handleFormatTextWithAi(val);
+                        }, 750);
+                      }
                     }}
-                    placeholder={'Cole aqui uma ou várias questões em texto (100% instantâneo, sem usar Gemini!):\n\nEnunciado da questão...\nA) Primeira alternativa\nB) Segunda alternativa\nC) Terceira alternativa\nD) Quarta alternativa\nGabarito: B (opcional)'}
+                    placeholder={'Cole aqui uma ou várias questões (com alternativas, gabarito e explicação) e clique em "Formatar com DeepSeek" abaixo para ele identificar tudo certinho!'}
                     className="w-full rounded-xl bg-[var(--bg-card)] border border-slate-300 dark:border-slate-600 p-3 text-xs leading-relaxed"
                   />
 
-                  {parsedPreviewQuestions.length > 0 && (
-                    <div className="rounded-2xl border border-teal-500/30 bg-teal-500/[0.04] p-3.5 space-y-2.5 max-h-60 overflow-y-auto">
+                  {parsingTextAi && (
+                    <div className="rounded-2xl border border-violet-500/30 bg-violet-500/[0.05] p-3.5 flex items-center gap-2.5 text-xs font-bold text-violet-700 dark:text-violet-300">
+                      <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                      {aiName} identificando questões, enunciados, gabaritos e explicações...
+                    </div>
+                  )}
+
+                  {!parsingTextAi && parsedPreviewQuestions.length > 0 && (
+                    <div className="rounded-2xl border border-teal-500/30 bg-teal-500/[0.04] p-3.5 space-y-2.5 max-h-80 overflow-y-auto">
                       <p className="text-[11px] font-extrabold text-teal-700 dark:text-teal-300">
-                        Prévia instantânea: {plural(parsedPreviewQuestions.length, 'questão identificada', 'questões identificadas')}
+                        Prévia formatada pelo {aiName}: {plural(parsedPreviewQuestions.length, 'questão identificada', 'questões identificadas')}
                       </p>
                       {parsedPreviewQuestions.map((pq, idx) => {
                         const chosenAns = (manualAnswers[idx] ?? pq.correct_answer ?? '').toUpperCase();
                         return (
                           <div key={idx} className="rounded-xl card-surface border border-theme p-3 space-y-2 text-xs">
-                            <p className="font-semibold leading-snug line-clamp-2">
-                              {idx + 1}. {pq.statement}
-                            </p>
-                            {pq.explanation && (
-                              <p className="text-[11px] text-muted-theme line-clamp-1">
-                                Explicação: {pq.explanation}
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="font-semibold leading-snug">
+                                <span className="text-teal-600 font-extrabold mr-1">#{idx + 1}</span>
+                                {pq.header ? <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-500/15 mr-1.5">{pq.header}</span> : null}
+                                {pq.statement}
                               </p>
+                            </div>
+                            {pq.options.length > 0 && (
+                              <div className="space-y-1 pl-2 border-l-2 border-theme/70">
+                                {pq.options.map((opt) => (
+                                  <p
+                                    key={opt.letter}
+                                    className={`text-[11px] leading-snug ${
+                                      chosenAns === opt.letter
+                                        ? 'font-bold text-emerald-700 dark:text-emerald-300'
+                                        : 'text-muted-theme'
+                                    }`}
+                                  >
+                                    <strong>{opt.letter})</strong> {opt.text}
+                                  </p>
+                                ))}
+                              </div>
                             )}
-                            <div className="flex flex-wrap items-center gap-1.5">
+                            {pq.explanation && (
+                              <div className="rounded-lg subtle-surface px-2.5 py-1.5 text-[11px] text-muted-theme leading-snug">
+                                <strong className="text-[var(--text-main)]">Comentário:</strong> {pq.explanation}
+                              </div>
+                            )}
+                            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                               <span className="text-[10px] font-bold text-muted-theme">
                                 Gabarito:
                               </span>

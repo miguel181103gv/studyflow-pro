@@ -159,7 +159,7 @@ async function callDeepSeek(
             { role: 'user', content: userContent },
           ],
           temperature: preferPro ? 0.1 : jsonMode ? 0.2 : 0.35,
-          max_tokens: preferPro ? 4096 : jsonMode ? 2500 : 4096,
+          max_tokens: preferPro ? 4096 : jsonMode ? 6000 : 4096,
           ...(dsModel === 'deepseek-flash'
             ? { thinking: { type: useThinking ? 'enabled' : 'disabled' } }
             : {}),
@@ -1639,23 +1639,25 @@ Retorne APENAS o texto da explicação corrigida (sem JSON, sem markdown excessi
       if (!rawInput) {
         return NextResponse.json({ ok: false, error: 'Cole o texto das questões.' }, { status: 400 });
       }
-      const prompt = `Extraia e organize TODAS as questões presentes no texto colado abaixo${subjectName ? ` (matéria: "${subjectName}")` : ''}.
+      const prompt = `Extraia e organize TODAS as questões reais presentes no texto colado abaixo${subjectName ? ` (matéria: "${subjectName}")` : ''}.
 Regras obrigatórias:
-1. Identifique exatamente quantas questões existem no texto.
-2. Preserve fielmente o enunciado e as alternativas de cada questão, sem resumir nem alterar o sentido.
-3. Identifique o gabarito (correct_answer: letra A, B, C, D, E ou C/E para Certo/Errado) se constar no texto (ou deixe "" se não houver).
-4. Extraia o comentário/explicação (explanation) se constar no texto (ou deixe "" se não houver).
-5. Separe cabeçalho/banca/ano em "header" quando aparecer (ex: "FCC · 2024 · TRT-MG"), ou deixe "".
+1. Identifique exatamente quantas questões reais existem no texto.
+2. ATENÇÃO CRÍTICA: Blocos como "Gabarito: Letra C" e "Explicação:" (mesmo quando contêm comentários itemizados "a) Incorreta...", "b) Correta...") pertencem À QUESTÃO IMEDIATAMENTE ANTERIOR — NUNCA crie uma questão separada para "Gabarito:" ou "Explicação:"!
+3. Preserve fielmente o enunciado ("statement") e as alternativas ("options": [{"letter":"A","text":"..."}]) de cada questão.
+4. Extraia a letra do gabarito em "correct_answer" (ex: "C", apenas 1 letra A-E ou C/E; se vier "Gabarito: Letra C", retorne "C").
+5. Extraia TODO o comentário/explicação completo (incluindo os itens comentados a, b, c, d, e) dentro do campo "explanation" da respectiva questão.
+6. Separe banca/órgão/ano em "header" se aparecer no texto (ou "").
 
 Texto colado:
 """
-${rawInput.slice(0, 24000)}
+${rawInput.slice(0, 28000)}
 """
 
 Retorne APENAS JSON válido no formato:
-{"questions":[{"header":"","statement":"...","options":[{"letter":"A","text":"..."}],"correct_answer":"A","explanation":""}]}`;
+{"questions":[{"header":"","statement":"...","options":[{"letter":"A","text":"..."}],"correct_answer":"C","explanation":"..."}]}`;
 
-      const raw = await callGemini([{ text: prompt }], true, false, false);
+      const dsDirect = await callDeepSeek(prompt, true, false, false);
+      const raw = dsDirect || (await callGemini([{ text: prompt }], true, false, false));
       const data = extractJsonObject(raw);
       return NextResponse.json({ ok: true, data });
     }
