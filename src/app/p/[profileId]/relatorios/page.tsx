@@ -6,7 +6,7 @@ import { useProfile } from '@/components/ProfileProvider';
 import { useGlobal } from '@/components/GlobalProvider';
 import { createClient } from '@/lib/supabase/client';
 import { addDaysISO, calcAccuracy, formatDateBR, formatDurationHM, todayISO } from '@/lib/utils';
-import { Sparkles, Loader2, FileBarChart2, AlertTriangle, Copy, Check, RotateCcw, Crosshair } from 'lucide-react';
+import { Sparkles, Loader2, FileBarChart2, AlertTriangle, Copy, Check, Crosshair, ChevronRight } from 'lucide-react';
 
 export default function RelatoriosPage() {
   const aiName = useAiProviderName();
@@ -30,13 +30,21 @@ export default function RelatoriosPage() {
   const generating = reportJob?.status === 'running';
   const errMsg = reportJob?.status === 'error' ? reportJob.error || null : null;
 
-  // Relatório de Erros (Pronto para IA / Flashcards)
+  // Relatório de Erros contextualizado por Matéria → Tópico / Subtópico
+  type ErrorReportSection = {
+    subject: string;
+    topics: Array<{
+      topic: string;
+      error_count: number;
+      points: string[];
+    }>;
+  };
+
   const [errReportSubjectId, setErrReportSubjectId] = useState('');
   const [errReportTopicIds, setErrReportTopicIds] = useState<string[]>([]);
   const [errReportPeriodMode, setErrReportPeriodMode] = useState<'all' | 'period'>('all');
   const [errReportOnlyWithErrors, setErrReportOnlyWithErrors] = useState(true);
-  const [includeFlashcardPrompt, setIncludeFlashcardPrompt] = useState(true);
-  const [aiErrorSummary, setAiErrorSummary] = useState<string | null>(null);
+  const [errorReportSections, setErrorReportSections] = useState<ErrorReportSection[] | null>(null);
   const [summarizingErrors, setSummarizingErrors] = useState(false);
   const [errSummaryError, setErrSummaryError] = useState<string | null>(null);
   const [copiedErrorReport, setCopiedErrorReport] = useState(false);
@@ -52,6 +60,43 @@ export default function RelatoriosPage() {
     topics.forEach((t) => m.set(t.id, t));
     return m;
   }, [topics]);
+
+  // Decodifica questões salvas com marcador <!--SF_Q_JSON:...--> sem vazar JSON
+  function extractCleanErrorData(rawText: string, userAns: string, correctAns: string) {
+    const marker = '<!--SF_Q_JSON:';
+    const raw = (rawText || '').trim();
+    const idx = raw.indexOf(marker);
+    if (idx !== -1) {
+      const start = idx + marker.length;
+      const end = raw.indexOf('-->', start);
+      if (end !== -1) {
+        try {
+          const parsed = JSON.parse(raw.slice(start, end)) as {
+            statement?: string;
+            options?: Array<{ letter?: string; text?: string }>;
+          };
+          const norm = (s: string) => (s || '').trim().toUpperCase();
+          const uLetter = norm(userAns);
+          const cLetter = norm(correctAns);
+          const uOpt = parsed.options?.find((o) => norm(o.letter || '') === uLetter)?.text || '';
+          const cOpt = parsed.options?.find((o) => norm(o.letter || '') === cLetter)?.text || '';
+          return {
+            statement: (parsed.statement || '').replace(/\s+/g, ' ').trim(),
+            markedText: uOpt.replace(/\s+/g, ' ').trim(),
+            correctText: cOpt.replace(/\s+/g, ' ').trim(),
+          };
+        } catch {
+          // fallback abaixo
+        }
+      }
+    }
+    const stripped = raw.replace(/<!--SF_Q_JSON:[\s\S]*?-->/g, '').replace(/\s+/g, ' ').trim();
+    return {
+      statement: stripped,
+      markedText: '',
+      correctText: '',
+    };
+  }
 
   // Tópicos ordenados da matéria selecionada no Relatório de Erros (preservando hierarquia de subtópicos ↳)
   const errReportSubjectTopics = useMemo(() => {
@@ -133,10 +178,6 @@ export default function RelatoriosPage() {
 
   // Ranking "Onde você mais errou" (por Matéria e por Tópico/Subtópico)
   const errorReportAnalytics = useMemo(() => {
-    const bySubject = new Map<
-      string,
-      { id: string; name: string; color: string; notebookErrors: number; logWrong: number; logTotal: number; logCorrect: number }
-    >();
     const byTopic = new Map<
       string,
       {
@@ -151,25 +192,6 @@ export default function RelatoriosPage() {
         logCorrect: number;
       }
     >();
-    const causes: Record<string, number> = {};
-
-    const ensureSubject = (sid: string) => {
-      let row = bySubject.get(sid);
-      if (!row) {
-        const sub = subjectMap.get(sid);
-        row = {
-          id: sid,
-          name: sub?.name || 'Matéria',
-          color: sub?.color || '#0d9488',
-          notebookErrors: 0,
-          logWrong: 0,
-          logTotal: 0,
-          logCorrect: 0,
-        };
-        bySubject.set(sid, row);
-      }
-      return row;
-    };
 
     const ensureTopic = (sid: string, tid: string | null) => {
       const key = `${sid}::${tid || 'geral'}`;
@@ -194,20 +216,12 @@ export default function RelatoriosPage() {
     };
 
     errReportFilteredErrors.forEach((e) => {
-      const sRow = ensureSubject(e.subject_id);
-      sRow.notebookErrors += 1;
       const tRow = ensureTopic(e.subject_id, e.topic_id);
       tRow.notebookErrors += 1;
-      const cause = (e.error_cause || 'Não informada').trim();
-      causes[cause] = (causes[cause] || 0) + 1;
     });
 
     errReportFilteredLogs.forEach((l) => {
       const wrong = Math.max(0, (l.questions_total || 0) - (l.questions_correct || 0));
-      const sRow = ensureSubject(l.subject_id);
-      sRow.logWrong += wrong;
-      sRow.logTotal += l.questions_total || 0;
-      sRow.logCorrect += l.questions_correct || 0;
       if (l.topic_id || wrong > 0) {
         const tRow = ensureTopic(l.subject_id, l.topic_id);
         tRow.logWrong += wrong;
@@ -216,30 +230,19 @@ export default function RelatoriosPage() {
       }
     });
 
-    const rankedSubjects = Array.from(bySubject.values())
-      .filter((r) => r.notebookErrors > 0 || r.logWrong > 0)
-      .sort((a, b) => (b.notebookErrors * 2 + b.logWrong) - (a.notebookErrors * 2 + a.logWrong));
-
     const rankedTopics = Array.from(byTopic.values())
       .filter((r) => r.notebookErrors > 0 || r.logWrong > 0)
       .sort((a, b) => (b.notebookErrors * 2 + b.logWrong) - (a.notebookErrors * 2 + a.logWrong));
 
-    const rankedCauses = Object.entries(causes).sort((a, b) => b[1] - a[1]);
     const totalLogWrong = errReportFilteredLogs.reduce(
       (acc, l) => acc + Math.max(0, (l.questions_total || 0) - (l.questions_correct || 0)),
       0
     );
-    const totalLogQuestions = errReportFilteredLogs.reduce((acc, l) => acc + (l.questions_total || 0), 0);
-    const totalLogCorrect = errReportFilteredLogs.reduce((acc, l) => acc + (l.questions_correct || 0), 0);
 
     return {
-      rankedSubjects,
       rankedTopics,
-      rankedCauses,
       totalNotebookErrors: errReportFilteredErrors.length,
       totalLogWrong,
-      totalLogQuestions,
-      totalLogCorrect,
     };
   }, [errReportFilteredErrors, errReportFilteredLogs, subjectMap, topicMap]);
 
@@ -250,150 +253,105 @@ export default function RelatoriosPage() {
         ? ''
         : errReportTopicIds.length === 1
         ? ` · ${topicMap.get(errReportTopicIds[0])?.title || '1 tópico'}`
-        : ` · ${errReportTopicIds.length} tópicos/subtópicos selecionados`;
+        : ` · ${errReportTopicIds.length} tópicos/subtópicos`;
     const periodPart =
-      errReportPeriodMode === 'period' ? ` (${formatDateBR(startDate)} a ${formatDateBR(endDate)})` : ' (Todo o histórico)';
+      errReportPeriodMode === 'period' ? ` (${formatDateBR(startDate)} a ${formatDateBR(endDate)})` : '';
     return `${subName}${topicPart}${periodPart}`;
   }, [errReportSubjectId, errReportTopicIds, errReportPeriodMode, startDate, endDate, subjectMap, topicMap]);
 
-  // Texto resumido instantâneo pronto para colar em uma IA (gerar Flashcards)
-  const autoErrorReportText = useMemo(() => {
-    const cleanSnippet = (raw: string, maxLen: number) => {
-      const s = (raw || '').replace(/\s+/g, ' ').trim();
-      if (!s) return '';
-      return s.length > maxLen ? `${s.slice(0, maxLen).trim()}...` : s;
-    };
-
-    const lines: string[] = [];
-    if (includeFlashcardPrompt) {
-      lines.push(
-        `Atue como professor especialista em concursos públicos (foco em ${profile?.name || 'Concurso Público'}). Com base no meu relatório de erros abaixo, crie flashcards objetivos (Frente / Verso) priorizando os tópicos onde mais errei, as pegadinhas e as regras de ouro:`
-      );
-      lines.push('');
-    }
-
-    lines.push(`=== RELATÓRIO DE ERROS ===`);
-    lines.push(`Escopo: ${errReportScopeLabel}`);
-    lines.push(
-      `Totais: ${errorReportAnalytics.totalNotebookErrors} erro(s) detalhado(s) no Caderno de Erros` +
-        (errorReportAnalytics.totalLogQuestions > 0
-          ? ` | ${errorReportAnalytics.totalLogWrong} erro(s) em ${errorReportAnalytics.totalLogQuestions} questões registradas (${calcAccuracy(errorReportAnalytics.totalLogCorrect, errorReportAnalytics.totalLogQuestions)}% de acerto)`
-          : '')
-    );
-
-    if (errorReportAnalytics.rankedCauses.length > 0) {
-      lines.push(
-        `Principais causas: ${errorReportAnalytics.rankedCauses
-          .slice(0, 5)
-          .map(([c, n]) => `${c} (${n})`)
-          .join(', ')}`
-      );
-    }
-
-    if (!errReportSubjectId && errorReportAnalytics.rankedSubjects.length > 0) {
-      lines.push('');
-      lines.push('ONDE MAIS ERREI (POR MATÉRIA):');
-      errorReportAnalytics.rankedSubjects.slice(0, 8).forEach((s, idx) => {
-        const accStr = s.logTotal > 0 ? ` · acerto ${calcAccuracy(s.logCorrect, s.logTotal)}% (${s.logWrong} erros em ${s.logTotal}q)` : '';
-        lines.push(`${idx + 1}. ${s.name}: ${s.notebookErrors} no Caderno${accStr}`);
-      });
-    }
-
-    if (errorReportAnalytics.rankedTopics.length > 0) {
-      lines.push('');
-      lines.push('ONDE MAIS ERREI (POR TÓPICO / SUBTÓPICO):');
-      errorReportAnalytics.rankedTopics.slice(0, 12).forEach((t, idx) => {
-        const prefix = !errReportSubjectId ? `[${t.subjectName}] ` : '';
-        const accStr = t.logTotal > 0 ? ` · acerto ${calcAccuracy(t.logCorrect, t.logTotal)}% (${t.logWrong} erros em ${t.logTotal}q)` : '';
-        lines.push(`${idx + 1}. ${prefix}${t.topicTitle}: ${t.notebookErrors} no Caderno${accStr}`);
-      });
-    }
-
-    if (errReportFilteredErrors.length > 0) {
-      lines.push('');
-      lines.push('RESUMO DOS ERROS REGISTRADOS (PARA VIRAR FLASHCARDS):');
-      const grouped = new Map<string, typeof errReportFilteredErrors>();
-      errReportFilteredErrors.forEach((e) => {
-        const subName = subjectMap.get(e.subject_id)?.name || 'Matéria';
-        const topTitle = e.topic_id ? topicMap.get(e.topic_id)?.title || 'Geral' : 'Geral da matéria';
-        const gKey = !errReportSubjectId ? `${subName} > ${topTitle}` : topTitle;
-        const arr = grouped.get(gKey) || [];
-        arr.push(e);
-        grouped.set(gKey, arr);
-      });
-
-      const sortedGroups = Array.from(grouped.entries()).sort((a, b) => b[1].length - a[1].length);
-      let emitted = 0;
-      const MAX_ITEMS = 45;
-      for (const [groupName, items] of sortedGroups) {
-        if (emitted >= MAX_ITEMS) break;
-        lines.push(`
-## ${groupName} (${items.length})`);
-        for (const item of items) {
-          if (emitted >= MAX_ITEMS) break;
-          emitted += 1;
-          const qShort = cleanSnippet(item.question_text, 170);
-          const ruleShort = cleanSnippet(item.golden_rule, 200);
-          const expShort = !ruleShort ? cleanSnippet(item.explanation, 200) : '';
-          const causeTag = item.error_cause ? `[${item.error_cause}] ` : '';
-          const ansTag =
-            item.user_answer && item.correct_answer
-              ? ` (marquei ${item.user_answer}, gabarito ${item.correct_answer})`
-              : item.correct_answer
-              ? ` (gabarito ${item.correct_answer})`
-              : '';
-          lines.push(`- ${causeTag}${qShort}${ansTag}`);
-          if (ruleShort) lines.push(`  Regra de ouro: ${ruleShort}`);
-          else if (expShort) lines.push(`  Correção: ${expShort}`);
-        }
+  // Monta texto limpo e bonito para copiar (sem prompt e sem JSON)
+  const plainCopyErrorReportText = useMemo(() => {
+    if (!errorReportSections || errorReportSections.length === 0) return '';
+    const blocks: string[] = [];
+    for (const sec of errorReportSections) {
+      for (const t of sec.topics || []) {
+        const header = `${sec.subject} → ${t.topic}${t.error_count ? ` (${t.error_count} ${t.error_count === 1 ? 'erro' : 'erros'})` : ''}`;
+        const bullets = (t.points || []).map((p) => `• ${p.trim()}`).join('\n');
+        blocks.push(`${header}\n${bullets}`);
       }
-      if (errReportFilteredErrors.length > MAX_ITEMS) {
-        lines.push(
-          `
-(+ ${errReportFilteredErrors.length - MAX_ITEMS} erro(s) adicional(is) omitido(s) — filtre por matéria ou tópico para detalhar todos.)`
-        );
-      }
-    } else if (errorReportAnalytics.totalLogWrong === 0) {
-      lines.push('');
-      lines.push('Nenhum erro encontrado para os filtros selecionados.');
     }
-
-    return lines.join('\n');
-  }, [
-    includeFlashcardPrompt,
-    profile?.name,
-    errReportScopeLabel,
-    errorReportAnalytics,
-    errReportSubjectId,
-    errReportFilteredErrors,
-    subjectMap,
-    topicMap,
-  ]);
-
-  const displayedErrorReportText = aiErrorSummary ?? autoErrorReportText;
+    return blocks.join('\n\n');
+  }, [errorReportSections]);
 
   function toggleErrReportTopic(topicId: string) {
-    setAiErrorSummary(null);
+    setErrorReportSections(null);
     setErrReportTopicIds((prev) =>
       prev.includes(topicId) ? prev.filter((id) => id !== topicId) : [...prev, topicId]
     );
   }
 
   async function handleCopyErrorReport() {
+    if (!plainCopyErrorReportText) return;
     try {
-      await navigator.clipboard.writeText(displayedErrorReportText);
+      await navigator.clipboard.writeText(plainCopyErrorReportText);
       setCopiedErrorReport(true);
       setTimeout(() => setCopiedErrorReport(false), 2200);
     } catch {
-      setErrSummaryError('Não foi possível copiar automaticamente. Selecione o texto abaixo e use Ctrl+C.');
+      setErrSummaryError('Não foi possível copiar automaticamente.');
     }
   }
 
-  async function handleSynthesizeErrorReport() {
-    if (!autoErrorReportText.trim()) return;
+  async function handleGenerateErrorReport() {
+    if (errReportFilteredErrors.length === 0) {
+      setErrSummaryError('Não há erros registrados no Caderno de Erros para o filtro selecionado.');
+      return;
+    }
     setSummarizingErrors(true);
     setErrSummaryError(null);
     try {
+      // Agrupa por Matéria -> Tópico com dados limpos (sem <!--SF_Q_JSON-->)
+      const bySubject = new Map<
+        string,
+        Map<
+          string,
+          Array<{
+            enunciado: string;
+            marcou: string;
+            gabarito: string;
+            causa: string;
+            regra_de_ouro: string;
+            explicacao: string;
+          }>
+        >
+      >();
+
+      const clip = (s: string, max: number) => {
+        const clean = (s || '').replace(/\s+/g, ' ').trim();
+        return clean.length > max ? `${clean.slice(0, max).trim()}...` : clean;
+      };
+
+      for (const e of errReportFilteredErrors.slice(0, 60)) {
+        const subName = subjectMap.get(e.subject_id)?.name || 'Matéria';
+        const topTitle = e.topic_id ? topicMap.get(e.topic_id)?.title || 'Geral da matéria' : 'Geral da matéria';
+        if (!bySubject.has(subName)) bySubject.set(subName, new Map());
+        const tMap = bySubject.get(subName)!;
+        if (!tMap.has(topTitle)) tMap.set(topTitle, []);
+        const cleanQ = extractCleanErrorData(e.question_text, e.user_answer, e.correct_answer);
+        tMap.get(topTitle)!.push({
+          enunciado: clip(cleanQ.statement, 220),
+          marcou: cleanQ.markedText
+            ? `${e.user_answer}: ${clip(cleanQ.markedText, 140)}`
+            : e.user_answer || '',
+          gabarito: cleanQ.correctText
+            ? `${e.correct_answer}: ${clip(cleanQ.correctText, 140)}`
+            : e.correct_answer || '',
+          causa: e.error_cause || '',
+          regra_de_ouro: clip(e.golden_rule, 220),
+          explicacao: clip(e.explanation, 240),
+        });
+      }
+
+      const groupedErrors = Array.from(bySubject.entries()).map(([subject, tMap]) => ({
+        subject,
+        topics: Array.from(tMap.entries())
+          .sort((a, b) => b[1].length - a[1].length)
+          .map(([topic, items]) => ({
+            topic,
+            error_count: items.length,
+            errors: items,
+          })),
+      }));
+
       const res = await fetch('/api/gemini', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -401,17 +359,16 @@ export default function RelatoriosPage() {
           action: 'summarize_error_report',
           profileName: profile?.name || 'Concurso Público',
           scopeLabel: errReportScopeLabel,
-          rawReportText: autoErrorReportText,
-          includeFlashcardPrompt,
+          groupedErrors,
         }),
       });
       const data = await res.json();
-      if (!res.ok || !data?.data?.summary) {
-        throw new Error(data?.error || 'Falha ao sintetizar relatório de erros.');
+      if (!res.ok || !Array.isArray(data?.data?.sections)) {
+        throw new Error(data?.error || 'Falha ao gerar relatório de erros.');
       }
-      setAiErrorSummary(data.data.summary);
+      setErrorReportSections(data.data.sections);
     } catch (e) {
-      setErrSummaryError(e instanceof Error ? e.message : 'Erro ao sintetizar com IA.');
+      setErrSummaryError(e instanceof Error ? e.message : 'Erro ao gerar relatório de erros.');
     } finally {
       setSummarizingErrors(false);
     }
@@ -819,23 +776,24 @@ export default function RelatoriosPage() {
         </div>
       </div>
 
-      {/* Relatório de Erros (Pronto para IA / Flashcards) */}
+      {/* Relatório de Erros Contextualizado */}
       <div className="card-surface rounded-3xl p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="font-bold text-base flex items-center gap-2">
               <Crosshair className="w-5 h-5 text-rose-500" />
-              Relatório de Erros (Pronto para IA / Flashcards)
+              Relatório de Erros
             </h2>
             <p className="text-xs text-muted-theme">
-              Descubra exatamente onde você mais errou e copie um texto resumido para colar em qualquer IA e gerar flashcards.
+              Resumo visual e contextualizado dos pontos que você errou e confundiu em cada matéria e tópico.
             </p>
           </div>
           <div className="flex items-center gap-1.5 text-xs font-bold shrink-0">
             <button
+              type="button"
               onClick={() => {
                 setErrReportPeriodMode('all');
-                setAiErrorSummary(null);
+                setErrorReportSections(null);
               }}
               className={`px-3 py-1.5 rounded-xl ${
                 errReportPeriodMode === 'all' ? 'bg-teal-600 text-white' : 'subtle-surface'
@@ -844,9 +802,10 @@ export default function RelatoriosPage() {
               Todo o histórico
             </button>
             <button
+              type="button"
               onClick={() => {
                 setErrReportPeriodMode('period');
-                setAiErrorSummary(null);
+                setErrorReportSections(null);
               }}
               className={`px-3 py-1.5 rounded-xl ${
                 errReportPeriodMode === 'period' ? 'bg-teal-600 text-white' : 'subtle-surface'
@@ -866,7 +825,7 @@ export default function RelatoriosPage() {
               onChange={(e) => {
                 setErrReportSubjectId(e.target.value);
                 setErrReportTopicIds([]);
-                setAiErrorSummary(null);
+                setErrorReportSections(null);
               }}
               className="rounded-xl card-surface border border-theme px-3 py-2 font-semibold min-w-[220px]"
             >
@@ -880,20 +839,21 @@ export default function RelatoriosPage() {
 
             {errReportSubjectId && (
               <>
-                <label className="inline-flex items-center gap-1.5 cursor-pointer select-none font-semibold text-muted-theme ml-auto">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer select-none font-semibold text-muted-theme">
                   <input
                     type="checkbox"
                     checked={errReportOnlyWithErrors}
                     onChange={(e) => setErrReportOnlyWithErrors(e.target.checked)}
                     className="rounded accent-teal-600"
                   />
-                  Mostrar só tópicos com erros
+                  Só tópicos com erros
                 </label>
                 {errReportTopicIds.length > 0 && (
                   <button
+                    type="button"
                     onClick={() => {
                       setErrReportTopicIds([]);
-                      setAiErrorSummary(null);
+                      setErrorReportSections(null);
                     }}
                     className="px-2.5 py-1 rounded-lg bg-rose-500/12 text-rose-600 dark:text-rose-300 font-bold"
                   >
@@ -902,12 +862,28 @@ export default function RelatoriosPage() {
                 )}
               </>
             )}
+
+            <button
+              type="button"
+              onClick={handleGenerateErrorReport}
+              disabled={summarizingErrors || errReportFilteredErrors.length === 0}
+              className="sm:ml-auto px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+            >
+              {summarizingErrors ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5" />
+              )}
+              {summarizingErrors
+                ? 'Analisando seus erros...'
+                : `Gerar Relatório de Erros (${errReportFilteredErrors.length})`}
+            </button>
           </div>
 
           {errReportSubjectId && (
             <div className="space-y-2">
               <p className="text-[11px] font-bold text-muted-theme">
-                Tópicos e Subtópicos (clique para filtrar — deixar vazio inclui toda a matéria; selecionar um tópico-pai inclui seus subtópicos ↳):
+                Tópicos e Subtópicos (clique para filtrar — deixar vazio inclui toda a matéria; tópico-pai inclui seus subtópicos ↳):
               </p>
               <div className="flex flex-wrap gap-1.5 max-h-44 overflow-y-auto pr-1">
                 {(() => {
@@ -922,6 +898,7 @@ export default function RelatoriosPage() {
                         Nenhum tópico com erro registrado nesta matéria.{' '}
                         {errReportOnlyWithErrors && (
                           <button
+                            type="button"
                             onClick={() => setErrReportOnlyWithErrors(false)}
                             className="underline font-bold text-teal-600"
                           >
@@ -970,12 +947,13 @@ export default function RelatoriosPage() {
           )}
         </div>
 
-        {/* Ranking Onde Você Mais Errou */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="subtle-surface rounded-2xl p-4 space-y-2.5">
+        {/* Ranking Onde Você Mais Errou + Resumo Visual Contextualizado */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          {/* Coluna esquerda: Onde mais errou */}
+          <div className="lg:col-span-5 subtle-surface rounded-2xl p-4 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-extrabold">
-                Onde você mais errou ({errReportSubjectId ? 'Tópicos / Subtópicos' : 'Matérias & Tópicos'})
+                Onde você mais errou
               </p>
               <span className="text-[11px] text-muted-theme font-semibold">
                 {errorReportAnalytics.totalNotebookErrors} no Caderno · {errorReportAnalytics.totalLogWrong} em logs
@@ -987,7 +965,7 @@ export default function RelatoriosPage() {
                 Nenhum erro encontrado para este filtro.
               </p>
             ) : (
-              <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1 text-xs">
+              <div className="space-y-1.5 max-h-80 overflow-y-auto pr-1 text-xs">
                 {errorReportAnalytics.rankedTopics.slice(0, 12).map((row, idx) => {
                   const maxScore = Math.max(
                     1,
@@ -1005,9 +983,9 @@ export default function RelatoriosPage() {
                       onClick={() => {
                         setErrReportSubjectId(row.subjectId);
                         setErrReportTopicIds(row.topicId ? [row.topicId] : []);
-                        setAiErrorSummary(null);
+                        setErrorReportSections(null);
                       }}
-                      title="Clique para filtrar este tópico no relatório"
+                      title="Clique para filtrar este tópico"
                       className="w-full text-left card-surface rounded-xl px-3 py-2 space-y-1 hover:ring-1 hover:ring-rose-500/50 transition"
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -1036,81 +1014,104 @@ export default function RelatoriosPage() {
             )}
           </div>
 
-          {/* Texto Resumido Pronto para IA (Flashcards) */}
-          <div className="subtle-surface rounded-2xl p-4 space-y-3 flex flex-col">
+          {/* Coluna direita: Resumo visual contextualizado */}
+          <div className="lg:col-span-7 subtle-surface rounded-2xl p-4 space-y-3 flex flex-col">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <p className="text-xs font-extrabold">
-                Texto resumido para jogar na IA
-                {aiErrorSummary && (
-                  <span className="ml-2 px-2 py-0.5 rounded-full text-[10px] bg-violet-500/15 text-violet-600 dark:text-violet-300">
-                    Sintetizado com {aiName}
-                  </span>
-                )}
-              </p>
-              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted-theme cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={includeFlashcardPrompt}
-                  onChange={(e) => {
-                    setIncludeFlashcardPrompt(e.target.checked);
-                    setAiErrorSummary(null);
-                  }}
-                  className="rounded accent-teal-600"
-                />
-                Incluir prompt de Flashcards
-              </label>
-            </div>
-
-            <textarea
-              value={displayedErrorReportText}
-              onChange={(e) => setAiErrorSummary(e.target.value)}
-              rows={9}
-              className="w-full rounded-xl card-surface border border-theme p-3 text-xs font-mono leading-relaxed resize-y flex-1"
-            />
-
-            {errSummaryError && (
-              <div className="p-2.5 rounded-xl bg-rose-500/15 text-rose-600 text-xs">{errSummaryError}</div>
-            )}
-
-            <div className="flex items-center gap-2 flex-wrap">
-              <button
-                type="button"
-                onClick={handleCopyErrorReport}
-                className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5"
-              >
-                {copiedErrorReport ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                {copiedErrorReport ? 'Copiado!' : 'Copiar texto'}
-              </button>
-
-              <button
-                type="button"
-                onClick={handleSynthesizeErrorReport}
-                disabled={summarizingErrors || (errorReportAnalytics.totalNotebookErrors === 0 && errorReportAnalytics.totalLogWrong === 0)}
-                className="px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
-              >
-                {summarizingErrors ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Sparkles className="w-3.5 h-3.5" />
-                )}
-                {summarizingErrors ? 'Sintetizando...' : `Sintetizar padrões com ${aiName}`}
-              </button>
-
-              {aiErrorSummary !== null && (
+              <div>
+                <p className="text-xs font-extrabold">Resumo contextualizado dos seus erros</p>
+                <p className="text-[11px] text-muted-theme">{errReportScopeLabel}</p>
+              </div>
+              {errorReportSections && errorReportSections.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setAiErrorSummary(null)}
-                  className="px-3 py-2 rounded-xl card-surface border border-theme text-xs font-bold inline-flex items-center gap-1"
+                  onClick={handleCopyErrorReport}
+                  className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
                 >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  Restaurar padrão
+                  {copiedErrorReport ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedErrorReport ? 'Copiado!' : 'Copiar texto'}
                 </button>
               )}
-
-              <span className="text-[11px] text-muted-theme ml-auto">
-                {displayedErrorReportText.length.toLocaleString('pt-BR')} caracteres
-              </span>
             </div>
+
+            {errSummaryError && (
+              <div className="p-3 rounded-xl bg-rose-500/15 text-rose-600 text-xs">{errSummaryError}</div>
+            )}
+
+            {summarizingErrors ? (
+              <div className="card-surface rounded-2xl p-8 text-center space-y-2 my-auto">
+                <Loader2 className="w-6 h-6 animate-spin mx-auto text-rose-500" />
+                <p className="text-xs font-bold">Analisando seus erros e montando o resumo por tópico...</p>
+                <p className="text-[11px] text-muted-theme">
+                  Identificando o que você errou e confundiu em cada ponto.
+                </p>
+              </div>
+            ) : !errorReportSections ? (
+              <div className="card-surface rounded-2xl p-8 text-center space-y-2 my-auto border border-dashed border-theme">
+                <Crosshair className="w-7 h-7 mx-auto text-rose-500/70" />
+                <p className="text-xs font-bold">
+                  {errReportFilteredErrors.length > 0
+                    ? `${errReportFilteredErrors.length} erro(s) pronto(s) para análise`
+                    : 'Nenhum erro encontrado neste filtro'}
+                </p>
+                <p className="text-[11px] text-muted-theme max-w-md mx-auto">
+                  {errReportFilteredErrors.length > 0
+                    ? 'Clique em "Gerar Relatório de Erros" acima para ver um resumo limpo e organizado (Matéria → Tópico → o que você errou e confundiu).'
+                    : 'Selecione outra matéria, tópico ou mude o período para gerar o relatório.'}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
+                {errorReportSections.map((sec, sIdx) => {
+                  const matchedSub = subjects.find(
+                    (s) => s.name.trim().toLowerCase() === (sec.subject || '').trim().toLowerCase()
+                  );
+                  const dotColor = matchedSub?.color || '#e11d48';
+                  return (
+                    <div key={`${sec.subject}-${sIdx}`} className="card-surface rounded-2xl p-4 space-y-3 border border-theme">
+                      <div className="flex items-center gap-2 border-b border-theme pb-2">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: dotColor }}
+                        />
+                        <h3 className="text-xs font-extrabold uppercase tracking-wide">
+                          {sec.subject}
+                        </h3>
+                      </div>
+
+                      <div className="space-y-3">
+                        {(sec.topics || []).map((t, tIdx) => (
+                          <div key={`${t.topic}-${tIdx}`} className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <p className="text-xs font-bold text-teal-700 dark:text-teal-300 flex items-center gap-1">
+                                <ChevronRight className="w-3.5 h-3.5 shrink-0 text-rose-500" />
+                                <span>{t.topic}</span>
+                              </p>
+                              {t.error_count > 0 && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/12 text-rose-600 dark:text-rose-300">
+                                  {t.error_count} {t.error_count === 1 ? 'erro' : 'erros'}
+                                </span>
+                              )}
+                            </div>
+
+                            <ul className="space-y-1.5 pl-4">
+                              {(t.points || []).map((pt, pIdx) => (
+                                <li
+                                  key={pIdx}
+                                  className="text-xs leading-relaxed text-foreground/90 flex items-start gap-2"
+                                >
+                                  <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-rose-500/70 shrink-0" />
+                                  <span>{pt}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       </div>

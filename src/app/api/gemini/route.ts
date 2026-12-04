@@ -1347,27 +1347,65 @@ Seja objetivo, use números reais dos dados enviados e evite floreios.`,
     }
 
     if (action === 'summarize_error_report') {
-      const { profileName = '', scopeLabel = '', rawReportText = '', includeFlashcardPrompt = true } = body;
-      if (!rawReportText || !String(rawReportText).trim()) {
-        return NextResponse.json({ error: 'Relatório de erros vazio.' }, { status: 400 });
+      const { profileName = '', scopeLabel = '', groupedErrors = [] } = body;
+      if (!Array.isArray(groupedErrors) || groupedErrors.length === 0) {
+        return NextResponse.json({ error: 'Nenhum erro encontrado para resumir.' }, { status: 400 });
       }
-      const prompt = `Você é um especialista em concursos públicos e revisão ativa por flashcards.
-O aluno está estudando para "${profileName || 'Concurso Público'}" e filtrou seus erros em: "${scopeLabel || 'Todas as matérias'}".
 
-Abaixo está o relatório bruto de erros do aluno (ranking de tópicos com mais erros, causas e questões erradas):
-${String(rawReportText).slice(0, 14000)}
+      const serialized = JSON.stringify(groupedErrors).slice(0, 26000);
+      const prompt = `Você é um mentor especialista em concursos públicos (foco em ${profileName || 'Concurso Público'}).
+Abaixo estão os erros reais do aluno filtrados em "${scopeLabel || 'Todas as matérias'}", já agrupados por Matéria e Tópico/Subtópico, incluindo o enunciado, a alternativa que o aluno marcou, o gabarito correto e a explicação/regra de ouro.
+
+DADOS DOS ERROS:
+${serialized}
 
 TAREFA:
-Condense esses erros em um TEXTO RESUMIDO, denso e direto, pronto para o aluno colar em outra IA e gerar flashcards de altíssimo valor.
-Estruture exatamente assim (texto limpo, sem enrolação):
-${includeFlashcardPrompt ? '1. Comece com uma instrução curta de 2 linhas para a IA destino criar flashcards (Frente/Verso) com base nos pontos abaixo.\n' : ''}2. **Onde mais errei (Prioridade Máxima):** liste os 3 a 8 tópicos/subtópicos mais críticos com o foco exato da dificuldade.
-3. **Padrões de Erro & Pegadinhas Recorrentes:** agrupe erros parecidos (sem repetir o mesmo ponto duas vezes) e escreva a REGRA DE OURO correta de forma seca, precisa e memorável (citando artigos/súmulas apenas se estiverem nos erros enviados).
-4. **Pontos-chave para virar Flashcards:** lista curta em bullets (máximo 15–20 bullets objetivos, um conceito ou pegadinha por linha).
+Gere um RELATÓRIO RESUMIDO E CONTEXTUALIZADO dos pontos que o aluno errou em cada tópico.
+Regras obrigatórias:
+1. NÃO escreva instruções ou prompts para outra IA. Escreva apenas o diagnóstico limpo dos erros do aluno.
+2. Mantenha a hierarquia exata: Matéria -> Tópico / Subtópico (usando exatamente os nomes enviados nos dados).
+3. Para cada tópico, escreva pontos curtos, diretos, claros e contextualizados em 3ª pessoa ou estilo diagnóstico natural, mostrando O QUE errou e O QUE confundiu com O QUÊ.
+   Exemplos de tom ideal:
+   - "Confundiu o princípio da identidade física do juiz (revogado após o CPC/2015) com o da concentração dos atos em audiência, que continua vigente."
+   - "Errou ao achar que o piso salarial pode ser reduzido por convenção coletiva; o art. 611-B da CLT proíbe negociar adicional de horas extras abaixo de 50%."
+   - "Trocou a competência da Justiça do Trabalho pela Justiça Comum em ação envolvendo servidor estatutário."
+4. Se vários erros no mesmo tópico forem sobre o mesmo conceito, agrupe em um único ponto mais completo (sem repetição).
+5. Cite artigos ou súmulas APENAS quando aparecerem nos dados enviados. Nunca invente dispositivos.
+6. Retorne SOMENTE JSON válido no formato exato abaixo:
+{
+  "sections": [
+    {
+      "subject": "Nome exato da matéria",
+      "topics": [
+        {
+          "topic": "Nome exato do tópico ou subtópico",
+          "error_count": 3,
+          "points": [
+            "Ponto contextualizado 1 (o que errou / o que confundiu com o quê + regra correta).",
+            "Ponto contextualizado 2."
+          ]
+        }
+      ]
+    }
+  ]
+}`;
 
-NÃO invente leis, artigos ou súmulas que não estejam nos dados enviados. Seja enxuto e cirúrgico.`;
+      const raw = await callGemini([{ text: prompt }], true, false, false);
+      const parsed = extractJsonObject(raw) as {
+        sections?: Array<{
+          subject?: string;
+          topics?: Array<{ topic?: string; error_count?: number; points?: string[] }>;
+        }>;
+      } | null;
 
-      const text = await callGemini([{ text: prompt }], false, false, false);
-      return NextResponse.json({ ok: true, data: { summary: text } });
+      if (!parsed || !Array.isArray(parsed.sections)) {
+        return NextResponse.json(
+          { error: 'Não foi possível estruturar o relatório de erros. Tente novamente.' },
+          { status: 500 }
+        );
+      }
+
+      return NextResponse.json({ ok: true, data: { sections: parsed.sections } });
     }
 
     if (action === 'identify_exam_pdf') {

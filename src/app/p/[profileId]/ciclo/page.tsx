@@ -191,6 +191,8 @@ export default function CicloPage() {
   const [revTopicStats, setRevTopicStats] = useState<Record<string, { total: string; correct: string }>>({});
   const [revExpandedSubjects, setRevExpandedSubjects] = useState<Record<string, boolean>>({});
   const [savingRev, setSavingRev] = useState(false);
+  const [revShowOtherSubjects, setRevShowOtherSubjects] = useState(false);
+  const [revCheckedReviewIds, setRevCheckedReviewIds] = useState<string[]>([]);
 
   useEffect(() => {
     try {
@@ -253,6 +255,10 @@ export default function CicloPage() {
     setRevSubjectStats({});
     setRevTopicStats({});
     setRevExpandedSubjects({});
+    setRevShowOtherSubjects(false);
+    setRevCheckedReviewIds(
+      fromStopwatch && activeReviewMode?.reviewId ? [activeReviewMode.reviewId] : []
+    );
     setShowReviewModal(true);
   }
 
@@ -289,14 +295,14 @@ export default function CicloPage() {
       }
     }
 
-    if (secs <= 0 && entriesToSave.length === 0) {
-      notify('Informe o tempo da revisão ou a quantidade de questões feitas.', 'error');
+    if (secs <= 0 && entriesToSave.length === 0 && revCheckedReviewIds.length === 0) {
+      notify('Informe o tempo da revisão, questões feitas ou marque ao menos uma revisão programada.', 'error');
       return;
     }
 
     setSavingRev(true);
     try {
-      if (entriesToSave.length === 0) {
+      if (entriesToSave.length === 0 && secs > 0) {
         await addStudyLog({
           subject_id: fallbackSubId,
           topic_id: null,
@@ -329,9 +335,15 @@ export default function CicloPage() {
         }
       }
 
+      const idsToComplete = new Set<string>(revCheckedReviewIds);
       if (revFromStopwatch && activeReviewMode?.reviewId) {
+        idsToComplete.add(activeReviewMode.reviewId);
+      }
+      let completedCount = 0;
+      for (const rid of Array.from(idsToComplete)) {
         try {
-          await completeReview(activeReviewMode.reviewId);
+          await completeReview(rid);
+          completedCount += 1;
         } catch {
           // ignore
         }
@@ -341,7 +353,12 @@ export default function CicloPage() {
         resetStopwatch();
       }
       setShowReviewModal(false);
-      notify('Revisão registrada nas estatísticas de horas e desempenho!', 'success');
+      notify(
+        completedCount > 0
+          ? `Revisão registrada e ${completedCount} revisão(ões) programada(s) marcada(s) como concluída(s)!`
+          : 'Revisão registrada nas estatísticas de horas e desempenho!',
+        'success'
+      );
     } finally {
       setSavingRev(false);
     }
@@ -1499,140 +1516,234 @@ export default function CicloPage() {
               />
             </div>
 
-            {/* Lista de Matérias para colocar Questões feitas e Acertos (tópicos recolhidos por padrão) */}
-            <div className="flex-1 min-h-0 flex flex-col gap-1.5">
-              <div className="flex items-center justify-between text-[11px] font-bold text-muted-theme px-1">
-                <span>Questões por matéria (opcional — clique na seta p/ tópicos)</span>
-                <div className="flex items-center gap-2 pr-1">
-                  <span className="w-16 text-center">Feitas</span>
-                  <span className="w-16 text-center">Acertos</span>
-                </div>
-              </div>
+            {/* Lista de Matérias com Revisões Programadas do Dia (+ outras matérias escondidas opcionalmente) */}
+            {(() => {
+              const targetDate = revDate || todayISO();
+              const dueReviews = reviews.filter((r) => !r.completed && r.due_date <= targetDate);
+              const dueBySubject = new Map<string, typeof dueReviews>();
+              for (const r of dueReviews) {
+                const arr = dueBySubject.get(r.subject_id) || [];
+                arr.push(r);
+                dueBySubject.set(r.subject_id, arr);
+              }
+              const dueSubjects = subjects.filter((s) => (dueBySubject.get(s.id)?.length || 0) > 0);
+              const otherSubjects = subjects.filter((s) => (dueBySubject.get(s.id)?.length || 0) === 0);
 
-              <div className="overflow-y-auto space-y-1.5 pr-1 max-h-[38vh]">
-                {subjects.map((sub) => {
-                  const subTopics = topics.filter((t) => t.subject_id === sub.id);
-                  const isOpen = !!revExpandedSubjects[sub.id];
-                  const ss = revSubjectStats[sub.id] || { total: '', correct: '' };
-                  const topicTotals = subTopics.reduce(
-                    (acc, tp) => {
-                      const ts = revTopicStats[tp.id];
-                      const tq = Math.max(0, Number(ts?.total) || 0);
-                      const tc = Math.min(tq, Math.max(0, Number(ts?.correct) || 0));
-                      return { total: acc.total + tq, correct: acc.correct + tc };
-                    },
-                    { total: 0, correct: 0 }
-                  );
-                  const hasTopicEntries = topicTotals.total > 0;
+              const renderSubjectRow = (sub: (typeof subjects)[number], subDueReviews: typeof dueReviews) => {
+                const subTopics = topics.filter((t) => t.subject_id === sub.id);
+                const isOpen = !!revExpandedSubjects[sub.id];
+                const ss = revSubjectStats[sub.id] || { total: '', correct: '' };
+                const topicTotals = subTopics.reduce(
+                  (acc, tp) => {
+                    const ts = revTopicStats[tp.id];
+                    const tq = Math.max(0, Number(ts?.total) || 0);
+                    const tc = Math.min(tq, Math.max(0, Number(ts?.correct) || 0));
+                    return { total: acc.total + tq, correct: acc.correct + tc };
+                  },
+                  { total: 0, correct: 0 }
+                );
+                const hasTopicEntries = topicTotals.total > 0;
 
-                  return (
-                    <div key={sub.id} className="rounded-xl subtle-surface border border-theme/70 p-2 space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                          {subTopics.length > 0 ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setRevExpandedSubjects((prev) => ({ ...prev, [sub.id]: !isOpen }))
-                              }
-                              className="p-0.5 rounded-md hover:bg-black/5 dark:hover:bg-white/10 text-muted-theme shrink-0"
-                              title={isOpen ? 'Recolher tópicos' : 'Expandir para registrar por tópico'}
-                            >
-                              {isOpen ? (
-                                <ChevronDown className="w-3.5 h-3.5" />
-                              ) : (
-                                <ChevronRight className="w-3.5 h-3.5" />
-                              )}
-                            </button>
-                          ) : (
-                            <span className="w-4 shrink-0" />
-                          )}
-                          <span
-                            className="w-2 h-2 rounded-full shrink-0"
-                            style={{ backgroundColor: sub.color || '#0d9488' }}
-                          />
-                          <span className="text-xs font-semibold truncate">{sub.name}</span>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          <input
-                            type="number"
-                            min={0}
-                            disabled={hasTopicEntries}
-                            value={hasTopicEntries ? String(topicTotals.total) : ss.total}
-                            onChange={(e) =>
-                              setRevSubjectStats((prev) => ({
-                                ...prev,
-                                [sub.id]: { total: e.target.value, correct: prev[sub.id]?.correct || '' },
-                              }))
+                return (
+                  <div key={sub.id} className="rounded-xl subtle-surface border border-theme/70 p-2 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                        {subTopics.length > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRevExpandedSubjects((prev) => ({ ...prev, [sub.id]: !isOpen }))
                             }
-                            placeholder="0"
-                            className="w-16 text-center rounded-lg card-surface border border-theme px-2 py-1 text-xs font-bold disabled:opacity-60"
-                          />
-                          <input
-                            type="number"
-                            min={0}
-                            disabled={hasTopicEntries}
-                            value={hasTopicEntries ? String(topicTotals.correct) : ss.correct}
-                            onChange={(e) =>
-                              setRevSubjectStats((prev) => ({
-                                ...prev,
-                                [sub.id]: { total: prev[sub.id]?.total || '', correct: e.target.value },
-                              }))
-                            }
-                            placeholder="0"
-                            className="w-16 text-center rounded-lg card-surface border border-theme px-2 py-1 text-xs font-bold disabled:opacity-60"
-                          />
-                        </div>
+                            className="p-0.5 rounded-md hover:bg-black/5 dark:hover:bg-white/10 text-muted-theme shrink-0"
+                            title={isOpen ? 'Recolher tópicos' : 'Expandir para registrar por tópico'}
+                          >
+                            {isOpen ? (
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            ) : (
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        ) : (
+                          <span className="w-4 shrink-0" />
+                        )}
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: sub.color || '#0d9488' }}
+                        />
+                        <span className="text-xs font-semibold truncate">{sub.name}</span>
+                        {subDueReviews.length > 0 && (
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 shrink-0">
+                            {subDueReviews.length} {subDueReviews.length === 1 ? 'revisão' : 'revisões'}
+                          </span>
+                        )}
                       </div>
 
-                      {isOpen && subTopics.length > 0 && (
-                        <div className="pl-5 pt-1.5 border-t border-theme/50 space-y-1">
-                          {subTopics.map((tp) => {
-                            const ts = revTopicStats[tp.id] || { total: '', correct: '' };
-                            return (
-                              <div key={tp.id} className="flex items-center justify-between gap-2">
-                                <span className="text-[11px] text-muted-theme truncate flex-1">
-                                  {tp.title}
-                                </span>
-                                <div className="flex items-center gap-2 shrink-0">
-                                  <input
-                                    type="number"
-                                    min={0}
-                                    value={ts.total}
-                                    onChange={(e) =>
-                                      setRevTopicStats((prev) => ({
-                                        ...prev,
-                                        [tp.id]: { total: e.target.value, correct: prev[tp.id]?.correct || '' },
-                                      }))
-                                    }
-                                    placeholder="0"
-                                    className="w-16 text-center rounded-lg card-surface border border-theme px-2 py-0.5 text-[11px] font-semibold"
-                                  />
-                                  <input
-                                    type="number"
-                                    min={0}
-                                    value={ts.correct}
-                                    onChange={(e) =>
-                                      setRevTopicStats((prev) => ({
-                                        ...prev,
-                                        [tp.id]: { total: prev[tp.id]?.total || '', correct: e.target.value },
-                                      }))
-                                    }
-                                    placeholder="0"
-                                    className="w-16 text-center rounded-lg card-surface border border-theme px-2 py-0.5 text-[11px] font-semibold"
-                                  />
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
+                      <div className="flex items-center gap-2 shrink-0">
+                        <input
+                          type="number"
+                          min={0}
+                          disabled={hasTopicEntries}
+                          value={hasTopicEntries ? String(topicTotals.total) : ss.total}
+                          onChange={(e) =>
+                            setRevSubjectStats((prev) => ({
+                              ...prev,
+                              [sub.id]: { total: e.target.value, correct: prev[sub.id]?.correct || '' },
+                            }))
+                          }
+                          placeholder="0"
+                          className="w-16 text-center rounded-lg card-surface border border-theme px-2 py-1 text-xs font-bold disabled:opacity-60"
+                        />
+                        <input
+                          type="number"
+                          min={0}
+                          disabled={hasTopicEntries}
+                          value={hasTopicEntries ? String(topicTotals.correct) : ss.correct}
+                          onChange={(e) =>
+                            setRevSubjectStats((prev) => ({
+                              ...prev,
+                              [sub.id]: { total: prev[sub.id]?.total || '', correct: e.target.value },
+                            }))
+                          }
+                          placeholder="0"
+                          className="w-16 text-center rounded-lg card-surface border border-theme px-2 py-1 text-xs font-bold disabled:opacity-60"
+                        />
+                      </div>
                     </div>
-                  );
-                })}
-              </div>
-            </div>
+
+                    {/* Checkzinhos das revisões programadas desta matéria */}
+                    {subDueReviews.length > 0 && (
+                      <div className="pl-5 pt-1 border-t border-theme/50 space-y-1">
+                        {subDueReviews.map((r) => {
+                          const tp = topics.find((t) => t.id === r.topic_id);
+                          const checked = revCheckedReviewIds.includes(r.id);
+                          const isOverdue = r.due_date < targetDate;
+                          return (
+                            <label
+                              key={r.id}
+                              className={`flex items-center gap-2 rounded-lg px-2 py-1 cursor-pointer transition text-[11px] ${
+                                checked
+                                  ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                                  : 'hover:bg-black/5 dark:hover:bg-white/5'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setRevCheckedReviewIds((prev) =>
+                                    prev.includes(r.id) ? prev.filter((id) => id !== r.id) : [...prev, r.id]
+                                  )
+                                }
+                                className="rounded accent-emerald-600 shrink-0"
+                              />
+                              <span className={`truncate flex-1 ${checked ? 'line-through opacity-80' : 'font-medium'}`}>
+                                {tp?.title || 'Tópico'}
+                              </span>
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-teal-500/12 text-teal-700 dark:text-teal-300 shrink-0">
+                                D+{r.interval_days}
+                              </span>
+                              {isOverdue && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-rose-500/12 text-rose-600 dark:text-rose-300 shrink-0">
+                                  Atrasada
+                                </span>
+                              )}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {isOpen && subTopics.length > 0 && (
+                      <div className="pl-5 pt-1.5 border-t border-theme/50 space-y-1">
+                        {subTopics.map((tp) => {
+                          const ts = revTopicStats[tp.id] || { total: '', correct: '' };
+                          return (
+                            <div key={tp.id} className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] text-muted-theme truncate flex-1">
+                                {tp.title}
+                              </span>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={ts.total}
+                                  onChange={(e) =>
+                                    setRevTopicStats((prev) => ({
+                                      ...prev,
+                                      [tp.id]: { total: e.target.value, correct: prev[tp.id]?.correct || '' },
+                                    }))
+                                  }
+                                  placeholder="0"
+                                  className="w-16 text-center rounded-lg card-surface border border-theme px-2 py-0.5 text-[11px] font-bold"
+                                />
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={ts.correct}
+                                  onChange={(e) =>
+                                    setRevTopicStats((prev) => ({
+                                      ...prev,
+                                      [tp.id]: { total: prev[tp.id]?.total || '', correct: e.target.value },
+                                    }))
+                                  }
+                                  placeholder="0"
+                                  className="w-16 text-center rounded-lg card-surface border border-theme px-2 py-0.5 text-[11px] font-bold"
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              };
+
+              return (
+                <div className="flex-1 min-h-0 flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-muted-theme px-1">
+                    <span>
+                      {dueSubjects.length > 0
+                        ? `Revisões programadas do dia (${dueReviews.length}) · marque o ✓ para concluir`
+                        : 'Nenhuma revisão programada para esta data'}
+                    </span>
+                    <div className="flex items-center gap-2 pr-1">
+                      <span className="w-16 text-center">Feitas</span>
+                      <span className="w-16 text-center">Acertos</span>
+                    </div>
+                  </div>
+
+                  <div className="overflow-y-auto space-y-1.5 pr-1 max-h-[40vh]">
+                    {dueSubjects.map((sub) => renderSubjectRow(sub, dueBySubject.get(sub.id) || []))}
+
+                    {otherSubjects.length > 0 && (
+                      <div className="pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setRevShowOtherSubjects((prev) => !prev)}
+                          className="w-full py-1.5 px-3 rounded-xl border border-dashed border-theme text-[11px] font-bold text-muted-theme hover:text-foreground hover:border-teal-500/50 transition flex items-center justify-center gap-1.5"
+                        >
+                          {revShowOtherSubjects ? (
+                            <>
+                              <ChevronDown className="w-3.5 h-3.5" />
+                              Ocultar outras matérias ({otherSubjects.length})
+                            </>
+                          ) : (
+                            <>
+                              <ChevronRight className="w-3.5 h-3.5" />
+                              Mostrar outras matérias ({otherSubjects.length})
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+
+                    {revShowOtherSubjects &&
+                      otherSubjects.map((sub) => renderSubjectRow(sub, []))}
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="flex justify-end gap-2 pt-2 border-t border-theme shrink-0">
               <button
