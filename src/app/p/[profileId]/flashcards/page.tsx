@@ -33,32 +33,74 @@ function plural(count: number, singular: string, pluralForm: string) {
   return `${count} ${count === 1 ? singular : pluralForm}`;
 }
 
+function cleanCardSide(raw: string): string {
+  return raw
+    .replace(/^\s*\*{1,2}\s*/, '')
+    .replace(/\s*\*{1,2}\s*$/, '')
+    .replace(/^\s*[-*•]\s*/, '')
+    .trim();
+}
+
 function parseBulkFlashcards(raw: string): { front: string; back: string }[] {
   const results: { front: string; back: string }[] = [];
   const text = raw.replace(/\r\n/g, '\n').trim();
   if (!text) return results;
 
-  const regex =
-    /(?:^|\n)\s*(?:[-*•]\s*)?(?:Frente|Pergunta|P|Q)\s*:\s*([\s\S]*?)(?:\n\s*(?:[-*•]\s*)?(?:Verso|Resposta|R|A)\s*:\s*([\s\S]*?))(?=\n\s*(?:\d+[.)]|(?:[-*•]\s*)?(?:Frente|Pergunta|P|Q)\s*:)|$)/gi;
+  // 1) Formato estruturado com rótulos (Frente/Verso, Pergunta/Resposta, P/R, Q/A) — aceita negrito **Frente:** e numeração
+  const labelRegex =
+    /(?:^|\n)\s*(?:(?:Card|Flashcard)\s*\d+\s*[:.-]?\s*)?(?:\d+[.)]\s*)?(?:[-*•]\s*)?(?:\*{1,2})?(?:Frente|Pergunta|Questão|Questao|P|Q)(?:\*{1,2})?\s*[:\-–]\s*(?:\*{1,2})?([\s\S]*?)(?:\n\s*(?:[-*•]\s*)?(?:\*{1,2})?(?:Verso|Resposta|Gabarito|R|A)(?:\*{1,2})?\s*[:\-–]\s*(?:\*{1,2})?([\s\S]*?))(?=(?:\n\s*(?:(?:Card|Flashcard)\s*\d+|\d+[.)]\s*(?:\n|\s*(?:[-*•]\s*)?(?:\*{1,2})?(?:Frente|Pergunta|Questão|Questao|P|Q))|(?:[-*•]\s*)?(?:\*{1,2})?(?:Frente|Pergunta|Questão|Questao|P|Q)(?:\*{1,2})?\s*[:\-–]))|$)/gi;
   let match: RegExpExecArray | null;
-  while ((match = regex.exec(text)) !== null) {
-    const f = match[1].trim();
-    const b = match[2].trim();
+  while ((match = labelRegex.exec(text)) !== null) {
+    const f = cleanCardSide(match[1]);
+    const b = cleanCardSide(match[2]);
     if (f && b) results.push({ front: f, back: b });
   }
+  if (results.length > 0) return results;
 
-  if (results.length === 0) {
-    text.split('\n').forEach((line) => {
-      const sep = line.includes('|') ? '|' : line.includes(';') ? ';' : null;
-      if (sep) {
-        const parts = line.split(sep);
-        if (parts.length >= 2) {
-          const f = parts[0].trim();
-          const b = parts.slice(1).join(sep).trim();
-          if (f && b) results.push({ front: f, back: b });
+  // 2) Tabela Markdown (| Frente | Verso |) ou delimitadores por linha (\t, |, ;, ::, =>, ->, —)
+  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  for (const line of lines) {
+    if (/^\|?[\s:-]+\|[\s|:-]+$/.test(line)) continue;
+
+    if (line.startsWith('|') && line.endsWith('|')) {
+      const cols = line
+        .slice(1, -1)
+        .split('|')
+        .map((c) => cleanCardSide(c))
+        .filter(Boolean);
+      if (cols.length >= 2) {
+        const fLow = cols[0].toLowerCase();
+        const bLow = cols[1].toLowerCase();
+        if (
+          (fLow === 'frente' || fLow === 'pergunta' || fLow === 'card' || fLow === '#') &&
+          (bLow === 'verso' || bLow === 'resposta' || bLow === 'frente')
+        ) {
+          continue;
         }
+        const f = cols.length >= 3 && /^\d+$/.test(cols[0]) ? cols[1] : cols[0];
+        const b = cols.length >= 3 && /^\d+$/.test(cols[0]) ? cols.slice(2).join(' | ') : cols.slice(1).join(' | ');
+        if (f && b) results.push({ front: f, back: b });
       }
-    });
+      continue;
+    }
+
+    const strippedNum = line.replace(/^\d+[.)]\s+/, '').replace(/^[-*•]\s+/, '');
+    const seps = ['\t', '::', ' | ', '|', ' ; ', ';', ' => ', ' -> ', ' → ', ' — '];
+    for (const sep of seps) {
+      if (strippedNum.includes(sep)) {
+        const idx = strippedNum.indexOf(sep);
+        const f = cleanCardSide(strippedNum.slice(0, idx));
+        const b = cleanCardSide(strippedNum.slice(idx + sep.length));
+        if (f && b) {
+          const fLow = f.toLowerCase();
+          const bLow = b.toLowerCase();
+          if (!((fLow === 'frente' || fLow === 'pergunta') && (bLow === 'verso' || bLow === 'resposta'))) {
+            results.push({ front: f, back: b });
+          }
+        }
+        break;
+      }
+    }
   }
 
   return results;
@@ -129,9 +171,13 @@ export default function FlashcardsPage() {
   const [confirmDupManual, setConfirmDupManual] = useState(false);
   const [completingManual, setCompletingManual] = useState(false);
 
-  // Form Importar Lista
+  // Form Importar Lista (parser local + DeepSeek inteligente)
   const [bulkText, setBulkText] = useState('');
   const [importingBulk, setImportingBulk] = useState(false);
+  const [aiParsedBulk, setAiParsedBulk] = useState<{ front: string; back: string }[] | null>(null);
+  const [parsingBulkAi, setParsingBulkAi] = useState(false);
+  const [bulkAiError, setBulkAiError] = useState<string | null>(null);
+  const [dismissedBulkIdx, setDismissedBulkIdx] = useState<Set<number>>(new Set());
 
   // Form Gerar com IA (em segundo plano via GlobalProvider)
   const [customTheme, setCustomTheme] = useState('');
@@ -206,7 +252,52 @@ export default function FlashcardsPage() {
     ? 'Todos os tópicos desta matéria'
     : activeSubject?.name || '';
 
-  const parsedBulk = useMemo(() => parseBulkFlashcards(bulkText), [bulkText]);
+  const localParsedBulk = useMemo(() => parseBulkFlashcards(bulkText), [bulkText]);
+  const rawActiveBulk = aiParsedBulk ?? localParsedBulk;
+  const parsedBulk = useMemo(
+    () => rawActiveBulk.filter((_, idx) => !dismissedBulkIdx.has(idx)),
+    [rawActiveBulk, dismissedBulkIdx]
+  );
+
+  async function handleParseBulkWithAi(sourceText?: string) {
+    const txt = (sourceText ?? bulkText).trim();
+    if (!txt) return;
+    setParsingBulkAi(true);
+    setBulkAiError(null);
+    try {
+      const res = await fetch('/api/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'parse_flashcards_text',
+          rawText: txt,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !Array.isArray(data?.data?.cards)) {
+        throw new Error(data?.error || 'Não foi possível identificar flashcards nesse texto.');
+      }
+      setAiParsedBulk(data.data.cards);
+      setDismissedBulkIdx(new Set());
+    } catch (e) {
+      setBulkAiError(e instanceof Error ? e.message : 'Erro ao interpretar flashcards com IA.');
+    } finally {
+      setParsingBulkAi(false);
+    }
+  }
+
+  // Se o texto colado não casar com nenhum formato padrão local, chama o DeepSeek automaticamente após breve pausa
+  useEffect(() => {
+    if (createTab !== 'bulk') return;
+    const trimmed = bulkText.trim();
+    if (!trimmed || trimmed.length < 25) return;
+    if (localParsedBulk.length > 0 || aiParsedBulk !== null) return;
+    const timer = setTimeout(() => {
+      void handleParseBulkWithAi(trimmed);
+    }, 800);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bulkText, createTab, localParsedBulk.length, aiParsedBulk]);
 
   const manualCardMatches = useMemo(() => {
     if (!front.trim()) return [];
@@ -362,6 +453,9 @@ export default function FlashcardsPage() {
       }))
     );
     setBulkText('');
+    setAiParsedBulk(null);
+    setDismissedBulkIdx(new Set());
+    setBulkAiError(null);
     setImportingBulk(false);
   }
 
@@ -983,12 +1077,77 @@ export default function FlashcardsPage() {
                   <textarea
                     rows={5}
                     value={bulkText}
-                    onChange={(e) => setBulkText(e.target.value)}
+                    onChange={(e) => {
+                      setBulkText(e.target.value);
+                      setAiParsedBulk(null);
+                      setDismissedBulkIdx(new Set());
+                      setBulkAiError(null);
+                    }}
                     placeholder={
-                      'Cole aqui sua lista:\n1.\n- Frente: Pergunta...\n- Verso: Resposta...'
+                      'Cole aqui sua lista em QUALQUER formato (Frente/Verso, Pergunta/Resposta, tabela, lista numerada, texto do ChatGPT/Gemini, separado por | ou ;)...'
                     }
                     className={`${inputClass} font-mono text-xs`}
                   />
+
+                  {parsingBulkAi && (
+                    <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-violet-500/10 text-violet-700 dark:text-violet-300 text-xs font-semibold">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      <span>Identificando flashcards com {aiName}...</span>
+                    </div>
+                  )}
+
+                  {bulkAiError && (
+                    <div className="p-2.5 rounded-xl bg-rose-500/15 text-rose-600 text-xs">
+                      {bulkAiError}
+                    </div>
+                  )}
+
+                  {parsedBulk.length > 0 && (
+                    <div className="rounded-2xl border border-teal-500/30 bg-teal-500/[0.04] p-3 space-y-2 max-h-60 overflow-y-auto">
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-teal-700 dark:text-teal-300">
+                        <span>
+                          Prévia: {plural(parsedBulk.length, 'flashcard identificado', 'flashcards identificados')}
+                          {aiParsedBulk ? ` (via ${aiName})` : ''}
+                        </span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {rawActiveBulk.map((c, idx) => {
+                          if (dismissedBulkIdx.has(idx)) return null;
+                          return (
+                            <div
+                              key={idx}
+                              className="card-surface rounded-xl p-2.5 text-xs flex items-start justify-between gap-2 border border-theme/70"
+                            >
+                              <div className="min-w-0 space-y-0.5 flex-1">
+                                <p className="font-semibold leading-snug">
+                                  <span className="text-teal-600 font-extrabold mr-1.5">#{idx + 1}</span>
+                                  {c.front}
+                                </p>
+                                <p className="text-[11px] text-muted-theme leading-snug">
+                                  <span className="font-bold">Verso:</span> {c.back}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDismissedBulkIdx((prev) => {
+                                    const next = new Set(prev);
+                                    next.add(idx);
+                                    return next;
+                                  })
+                                }
+                                title="Remover este card da importação"
+                                className="p-1 rounded-lg text-muted-theme hover:text-rose-500 hover:bg-rose-500/10 shrink-0"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {bulkCardDuplicates.matches.length > 0 && (
                     <DuplicateWarningBanner
                       title={`${bulkCardDuplicates.matches.length} flashcard(s) da lista já existem ou são parecidos`}
@@ -1003,10 +1162,23 @@ export default function FlashcardsPage() {
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-muted-theme">
                       {parsedBulk.length > 0
-                        ? `${plural(parsedBulk.length, 'card identificado', 'cards identificados')} automaticamente`
-                        : 'Use "Frente:" / "Verso:" ou separe por "|"'}
+                        ? `${plural(parsedBulk.length, 'card pronto', 'cards prontos')} para importar`
+                        : 'Aceita qualquer formato — se não reconhecer na hora, o DeepSeek identifica automaticamente'}
                     </span>
                     <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={!bulkText.trim() || parsingBulkAi || importingBulk}
+                        onClick={() => void handleParseBulkWithAi()}
+                        className="px-3.5 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                      >
+                        {parsingBulkAi ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="w-3.5 h-3.5" />
+                        )}
+                        {parsingBulkAi ? 'Identificando...' : `Identificar com ${aiName}`}
+                      </button>
                       {bulkCardDuplicates.matches.length > 0 && parsedBulk.length > bulkCardDuplicates.dupIdx.size && (
                         <button
                           type="button"
@@ -1019,7 +1191,7 @@ export default function FlashcardsPage() {
                       )}
                       <button
                         type="button"
-                        disabled={parsedBulk.length === 0 || importingBulk}
+                        disabled={parsedBulk.length === 0 || importingBulk || parsingBulkAi}
                         onClick={() => void handleBulkImport(false)}
                         className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold disabled:opacity-50"
                       >

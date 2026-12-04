@@ -1730,6 +1730,52 @@ Retorne APENAS o texto da explicação corrigida (sem JSON, sem markdown excessi
       });
     }
 
+    if (action === 'parse_flashcards_text') {
+      const { rawText = '' } = body;
+      const cleaned = String(rawText || '').trim();
+      if (!cleaned) {
+        return NextResponse.json({ error: 'Cole o texto dos flashcards primeiro.' }, { status: 400 });
+      }
+      const prompt = `Você é um extrator ultra-preciso de flashcards de estudo.
+O usuário colou uma lista de flashcards que pode estar em QUALQUER formato (Frente/Verso, Pergunta/Resposta, Q/A, tabela Markdown, lista numerada, bullets, texto do ChatGPT/Gemini, TSV/CSV, blocos separados por linha em branco, "Termo -> Definição", "Conceito: explicação", etc.).
+
+TEXTO COLADO PELO USUÁRIO:
+${cleaned.slice(0, 24000)}
+
+REGRAS OBRIGATÓRIAS:
+1. Extraia TODOS os flashcards presentes no texto, na ordem original, sem pular nenhum e sem inventar cards novos.
+2. Remova rótulos estruturais repetitivos como "Frente:", "Verso:", "Pergunta:", "Resposta:", "Card 1:", "**Frente:**", numeração inicial ("1.", "2)") e barras de tabela Markdown, mantendo o conteúdo limpo e legível.
+3. Preserve integralmente artigos de lei, súmulas, números, prazos e exemplos importantes dentro de "front" e "back".
+4. Se o texto tiver blocos de notas/resumo com conceito + explicação, converta cada item em um par objetivo {"front": "...", "back": "..."}.
+5. Retorne SOMENTE JSON válido no formato exato:
+{
+  "cards": [
+    { "front": "Pergunta ou frente do card", "back": "Resposta ou verso do card" }
+  ]
+}`;
+
+      const raw = await callGemini([{ text: prompt }], true, false, false);
+      const parsed = extractJsonObject(raw) as {
+        cards?: Array<{ front?: string; back?: string }>;
+      } | null;
+
+      const cards = (parsed?.cards || [])
+        .map((c) => ({
+          front: String(c?.front || '').trim(),
+          back: String(c?.back || '').trim(),
+        }))
+        .filter((c) => c.front && c.back);
+
+      if (cards.length === 0) {
+        return NextResponse.json(
+          { error: 'Não foi possível identificar flashcards nesse texto.' },
+          { status: 400 }
+        );
+      }
+
+      return NextResponse.json({ ok: true, data: { cards } });
+    }
+
     if (action === 'parse_questions_text') {
       const { text = '', subjectName = '' } = body;
       const rawInput = String(text || '').trim();
