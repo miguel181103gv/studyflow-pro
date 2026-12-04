@@ -1346,6 +1346,30 @@ Seja objetivo, use números reais dos dados enviados e evite floreios.`,
       return NextResponse.json({ ok: true, data: { markdown: text } });
     }
 
+    if (action === 'summarize_error_report') {
+      const { profileName = '', scopeLabel = '', rawReportText = '', includeFlashcardPrompt = true } = body;
+      if (!rawReportText || !String(rawReportText).trim()) {
+        return NextResponse.json({ error: 'Relatório de erros vazio.' }, { status: 400 });
+      }
+      const prompt = `Você é um especialista em concursos públicos e revisão ativa por flashcards.
+O aluno está estudando para "${profileName || 'Concurso Público'}" e filtrou seus erros em: "${scopeLabel || 'Todas as matérias'}".
+
+Abaixo está o relatório bruto de erros do aluno (ranking de tópicos com mais erros, causas e questões erradas):
+${String(rawReportText).slice(0, 14000)}
+
+TAREFA:
+Condense esses erros em um TEXTO RESUMIDO, denso e direto, pronto para o aluno colar em outra IA e gerar flashcards de altíssimo valor.
+Estruture exatamente assim (texto limpo, sem enrolação):
+${includeFlashcardPrompt ? '1. Comece com uma instrução curta de 2 linhas para a IA destino criar flashcards (Frente/Verso) com base nos pontos abaixo.\n' : ''}2. **Onde mais errei (Prioridade Máxima):** liste os 3 a 8 tópicos/subtópicos mais críticos com o foco exato da dificuldade.
+3. **Padrões de Erro & Pegadinhas Recorrentes:** agrupe erros parecidos (sem repetir o mesmo ponto duas vezes) e escreva a REGRA DE OURO correta de forma seca, precisa e memorável (citando artigos/súmulas apenas se estiverem nos erros enviados).
+4. **Pontos-chave para virar Flashcards:** lista curta em bullets (máximo 15–20 bullets objetivos, um conceito ou pegadinha por linha).
+
+NÃO invente leis, artigos ou súmulas que não estejam nos dados enviados. Seja enxuto e cirúrgico.`;
+
+      const text = await callGemini([{ text: prompt }], false, false, false);
+      return NextResponse.json({ ok: true, data: { summary: text } });
+    }
+
     if (action === 'identify_exam_pdf') {
       const { sampleText = '', gabaritoText = '' } = body;
       if (!sampleText || !String(sampleText).trim()) {

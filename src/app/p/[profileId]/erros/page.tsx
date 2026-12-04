@@ -1099,9 +1099,9 @@ export default function CadernoErrosPage() {
       {showAdd && (
         <div
           onPaste={handlePaste}
-          className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4 overflow-y-auto"
+          className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-3 sm:p-4 overflow-hidden"
         >
-          <div className="card-surface w-full max-w-xl rounded-3xl p-6 my-8 shadow-2xl animate-pop-in">
+          <div className="card-surface w-full max-w-xl max-h-[92vh] overflow-y-auto rounded-3xl p-5 sm:p-6 shadow-2xl animate-pop-in">
             <div className="flex items-center justify-between mb-4">
               <h2 className="font-bold text-lg">Adicionar ao Caderno de Erros</h2>
               <button onClick={() => setShowAdd(false)} className="p-2 rounded-xl subtle-surface">
@@ -1315,8 +1315,8 @@ export default function CadernoErrosPage() {
       )}
 
       {drillOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="card-surface w-full max-w-2xl rounded-3xl p-6 my-8 space-y-5 shadow-2xl animate-pop-in">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-hidden">
+          <div className="card-surface w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-3xl p-5 sm:p-6 space-y-5 shadow-2xl animate-pop-in">
             <div className="flex items-center justify-between gap-2 border-b border-theme pb-3">
               <div className="min-w-0">
                 <p className="text-xs font-bold text-teal-600 truncate">{drillTitle}</p>
