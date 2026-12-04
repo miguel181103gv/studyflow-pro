@@ -87,6 +87,7 @@ export default function DashboardPage() {
       followCycle?: boolean;
       startDate: string;
       completedBlockIds?: string[];
+      ignoredSyncedBlockIds?: string[];
       movedOverrides?: Record<string, string>;
     }[];
   } | null>(null);
@@ -178,10 +179,26 @@ export default function DashboardPage() {
     if (subjects.length === 0) return null;
     const isMain = (title: string) => !title.trim().startsWith('↳');
 
-    // Mapa de sessões já registradas por (data + matéria)
+    // Mapa de sessões REAIS de estudo já registradas por (data + matéria)
+    // Nunca considera Revisão, Quiz, Questões avulsas, Simulado ou logs curtos (< 5 min) como bloco estudado hoje!
     const loggedByDateSub: Record<string, number> = {};
     for (const l of studyLogs) {
       if (!l.subject_id || !l.study_date) continue;
+      if (l.study_date >= today) {
+        const mLower = (l.method || '').toLowerCase();
+        if (
+          mLower.includes('quiz') ||
+          mLower.includes('questões') ||
+          mLower.includes('questoes') ||
+          mLower.includes('revisão') ||
+          mLower.includes('revisao') ||
+          mLower.includes('simulado') ||
+          l.notes === 'Revisão Geral' ||
+          (l.duration_seconds || 0) < 300
+        ) {
+          continue;
+        }
+      }
       const k = `${l.study_date}__${l.subject_id}`;
       loggedByDateSub[k] = (loggedByDateSub[k] || 0) + 1;
     }
@@ -208,6 +225,7 @@ export default function DashboardPage() {
 
       if (ordSubs.length > 0) {
         const completedSet = new Set(activePlan.completedBlockIds || []);
+        const ignoredSyncedSet = new Set(activePlan.ignoredSyncedBlockIds || []);
         const overrides = activePlan.movedOverrides || {};
         const genStart = activePlan.startDate || today;
         const usedLogs: Record<string, number> = {};
@@ -216,6 +234,7 @@ export default function DashboardPage() {
 
         const isDone = (id: string, finalDate: string, subjectId: string) => {
           if (completedSet.has(id)) return true;
+          if (ignoredSyncedSet.has(id)) return false;
           const k = `${finalDate}__${subjectId}`;
           const avail = loggedByDateSub[k] || 0;
           const used = usedLogs[k] || 0;
