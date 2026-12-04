@@ -1,12 +1,12 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useAiProviderName } from '@/lib/useAiProvider';
 import { useProfile } from '@/components/ProfileProvider';
 import { useGlobal } from '@/components/GlobalProvider';
 import { createClient } from '@/lib/supabase/client';
 import { addDaysISO, calcAccuracy, formatDateBR, formatDurationHM, todayISO } from '@/lib/utils';
-import { Sparkles, Loader2, FileBarChart2, AlertTriangle, Copy, Check, Crosshair, ChevronRight } from 'lucide-react';
+import { Sparkles, Loader2, FileBarChart2, AlertTriangle, Copy, Check, Crosshair, ChevronRight, FileText, Trash2, Calendar } from 'lucide-react';
 
 export default function RelatoriosPage() {
   const aiName = useAiProviderName();
@@ -43,11 +43,120 @@ export default function RelatoriosPage() {
   const [errReportSubjectId, setErrReportSubjectId] = useState('');
   const [errReportTopicIds, setErrReportTopicIds] = useState<string[]>([]);
   const [errReportPeriodMode, setErrReportPeriodMode] = useState<'all' | 'period'>('all');
+  type SavedErrorReportFile = {
+    id: string;
+    created_at: string;
+    date_label: string;
+    scope_label: string;
+    subject_id: string;
+    error_count: number;
+    complemented_from_date?: string | null;
+    sections: ErrorReportSection[];
+  };
+
   const [errReportOnlyWithErrors, setErrReportOnlyWithErrors] = useState(true);
   const [errorReportSections, setErrorReportSections] = useState<ErrorReportSection[] | null>(null);
+  const [activeSavedReportId, setActiveSavedReportId] = useState<string | null>(null);
+  const [localSavedReports, setLocalSavedReports] = useState<SavedErrorReportFile[]>([]);
+  const [deletedReportIds, setDeletedReportIds] = useState<Set<string>>(new Set());
   const [summarizingErrors, setSummarizingErrors] = useState(false);
   const [errSummaryError, setErrSummaryError] = useState<string | null>(null);
   const [copiedErrorReport, setCopiedErrorReport] = useState(false);
+
+  // Separa os relatórios de erros salvos na tabela ai_reports (period_type === 'Erros') dos diagnósticos do Mentor AI
+  const mentorReports = useMemo(
+    () => reports.filter((r) => String(r.period_type) !== 'Erros'),
+    [reports]
+  );
+
+  const savedErrorReports = useMemo<SavedErrorReportFile[]>(() => {
+    const fromDb: SavedErrorReportFile[] = reports
+      .filter((r) => String(r.period_type) === 'Erros')
+      .map((r) => {
+        const snap = (r.metrics_snapshot || {}) as Record<string, unknown>;
+        const sections = Array.isArray(snap.sections) ? (snap.sections as ErrorReportSection[]) : [];
+        const dt = r.created_at ? new Date(r.created_at) : new Date();
+        const dateLabel =
+          (typeof snap.date_label === 'string' && snap.date_label) ||
+          `${dt.toLocaleDateString('pt-BR')} · ${dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+        return {
+          id: r.id,
+          created_at: r.created_at,
+          date_label: dateLabel,
+          scope_label:
+            (typeof snap.scope_label === 'string' && snap.scope_label) ||
+            r.period_label ||
+            'Todas as matérias',
+          subject_id: typeof snap.subject_id === 'string' ? snap.subject_id : '',
+          error_count: typeof snap.error_count === 'number' ? snap.error_count : 0,
+          complemented_from_date:
+            typeof snap.complemented_from_date === 'string' ? snap.complemented_from_date : null,
+          sections,
+        };
+      })
+      .filter((item) => item.sections.length > 0);
+
+    const byId = new Map<string, SavedErrorReportFile>();
+    for (const item of [...localSavedReports, ...fromDb]) {
+      if (deletedReportIds.has(item.id)) continue;
+      if (!byId.has(item.id)) byId.set(item.id, item);
+    }
+    return Array.from(byId.values()).sort(
+      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    );
+  }, [reports, localSavedReports, deletedReportIds]);
+
+  // Abre automaticamente o arquivo mais recente ao entrar na página se nenhum estiver aberto
+  useEffect(() => {
+    if (!activeSavedReportId && !errorReportSections && savedErrorReports.length > 0) {
+      const latest = savedErrorReports[0];
+      setActiveSavedReportId(latest.id);
+      setErrorReportSections(latest.sections);
+    }
+  }, [savedErrorReports, activeSavedReportId, errorReportSections]);
+
+  // Encontra o relatório anterior mais recente para o mesmo escopo (para complementar automaticamente)
+  const previousSavedForScope = useMemo(() => {
+    return (
+      savedErrorReports.find((r) => (r.subject_id || '') === (errReportSubjectId || '')) ||
+      null
+    );
+  }, [savedErrorReports, errReportSubjectId]);
+
+  const activeSavedReport = useMemo(
+    () => savedErrorReports.find((r) => r.id === activeSavedReportId) || null,
+    [savedErrorReports, activeSavedReportId]
+  );
+
+  function openSavedErrorReport(file: SavedErrorReportFile) {
+    setActiveSavedReportId(file.id);
+    setErrorReportSections(file.sections);
+    setErrSummaryError(null);
+  }
+
+  async function handleDeleteSavedErrorReport(id: string) {
+    setDeletedReportIds((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+    if (activeSavedReportId === id) {
+      const remaining = savedErrorReports.filter((r) => r.id !== id);
+      if (remaining.length > 0) {
+        setActiveSavedReportId(remaining[0].id);
+        setErrorReportSections(remaining[0].sections);
+      } else {
+        setActiveSavedReportId(null);
+        setErrorReportSections(null);
+      }
+    }
+    try {
+      const supabase = createClient();
+      await supabase.from('ai_reports').delete().eq('id', id);
+    } catch {
+      // ignore
+    }
+  }
 
   const subjectMap = useMemo(() => {
     const m = new Map<string, (typeof subjects)[number]>();
@@ -352,6 +461,14 @@ export default function RelatoriosPage() {
           })),
       }));
 
+      const prevSnap = previousSavedForScope
+        ? {
+            date: previousSavedForScope.date_label,
+            scopeLabel: previousSavedForScope.scope_label,
+            sections: previousSavedForScope.sections,
+          }
+        : null;
+
       const res = await fetch('/api/gemini', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -360,13 +477,76 @@ export default function RelatoriosPage() {
           profileName: profile?.name || 'Concurso Público',
           scopeLabel: errReportScopeLabel,
           groupedErrors,
+          previousReport: prevSnap,
         }),
       });
       const data = await res.json();
       if (!res.ok || !Array.isArray(data?.data?.sections)) {
         throw new Error(data?.error || 'Falha ao gerar relatório de erros.');
       }
-      setErrorReportSections(data.data.sections);
+      const newSections = data.data.sections as ErrorReportSection[];
+      setErrorReportSections(newSections);
+
+      // Monta texto limpo e salva automaticamente como arquivo datado no banco (ai_reports)
+      const now = new Date();
+      const dateLabel = `${now.toLocaleDateString('pt-BR')} · ${now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+      const plainText = newSections
+        .flatMap((sec) =>
+          (sec.topics || []).map((t) => {
+            const header = `${sec.subject} → ${t.topic}${t.error_count ? ` (${t.error_count} ${t.error_count === 1 ? 'erro' : 'erros'})` : ''}`;
+            const bullets = (t.points || []).map((pt) => `• ${pt.trim()}`).join('\n');
+            return `${header}\n${bullets}`;
+          })
+        )
+        .join('\n\n');
+
+      const snapshotPayload = {
+        kind: 'error_report',
+        date_label: dateLabel,
+        scope_label: errReportScopeLabel,
+        subject_id: errReportSubjectId || '',
+        topic_ids: errReportTopicIds,
+        error_count: errReportFilteredErrors.length,
+        complemented_from_date: prevSnap?.date || null,
+        sections: newSections,
+      };
+
+      let savedId = `local-err-${Date.now()}`;
+      if (profile?.id && userId) {
+        try {
+          const supabase = createClient();
+          const { data: inserted } = await supabase
+            .from('ai_reports')
+            .insert({
+              user_id: userId,
+              profile_id: profile.id,
+              period_type: 'Erros',
+              period_label: `${now.toLocaleDateString('pt-BR')} · ${errReportScopeLabel}`,
+              content_markdown: plainText || 'Relatório de Erros',
+              metrics_snapshot: snapshotPayload,
+            })
+            .select('id, created_at')
+            .single();
+          if (inserted?.id) {
+            savedId = inserted.id;
+          }
+        } catch {
+          // mantém salvo localmente na sessão se houver falha pontual de rede
+        }
+      }
+
+      const newFile: SavedErrorReportFile = {
+        id: savedId,
+        created_at: now.toISOString(),
+        date_label: dateLabel,
+        scope_label: errReportScopeLabel,
+        subject_id: errReportSubjectId || '',
+        error_count: errReportFilteredErrors.length,
+        complemented_from_date: prevSnap?.date || null,
+        sections: newSections,
+      };
+      setLocalSavedReports((prev) => [newFile, ...prev]);
+      setActiveSavedReportId(savedId);
     } catch (e) {
       setErrSummaryError(e instanceof Error ? e.message : 'Erro ao gerar relatório de erros.');
     } finally {
@@ -876,6 +1056,8 @@ export default function RelatoriosPage() {
               )}
               {summarizingErrors
                 ? 'Analisando seus erros...'
+                : previousSavedForScope
+                ? `Gerar & Complementar (${errReportFilteredErrors.length})`
                 : `Gerar Relatório de Erros (${errReportFilteredErrors.length})`}
             </button>
           </div>
@@ -946,6 +1128,73 @@ export default function RelatoriosPage() {
             </div>
           )}
         </div>
+
+        {/* Arquivos salvos de Relatório de Erros */}
+        {savedErrorReports.length > 0 && (
+          <div className="subtle-surface rounded-2xl p-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <p className="text-xs font-extrabold flex items-center gap-1.5">
+                <FileText className="w-3.5 h-3.5 text-teal-600" />
+                Arquivos salvos ({savedErrorReports.length})
+              </p>
+              {previousSavedForScope && (
+                <span className="text-[11px] text-muted-theme">
+                  Próxima geração complementará o arquivo de <strong>{previousSavedForScope.date_label}</strong>
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto pr-1">
+              {savedErrorReports.map((file) => {
+                const isActive = activeSavedReportId === file.id;
+                return (
+                  <div
+                    key={file.id}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] transition ${
+                      isActive
+                        ? 'bg-teal-600 text-white border-teal-600 shadow-xs'
+                        : 'card-surface border-theme hover:border-teal-500/60'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => openSavedErrorReport(file)}
+                      className="inline-flex items-center gap-1.5 text-left"
+                    >
+                      <Calendar className="w-3 h-3 shrink-0 opacity-80" />
+                      <span className="font-bold">{file.date_label}</span>
+                      <span className={isActive ? 'text-white/85' : 'text-muted-theme'}>
+                        · {file.scope_label}
+                      </span>
+                      {file.complemented_from_date && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded-full text-[9px] font-extrabold ${
+                            isActive
+                              ? 'bg-white/20 text-white'
+                              : 'bg-violet-500/15 text-violet-600 dark:text-violet-300'
+                          }`}
+                        >
+                          Complementado
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteSavedErrorReport(file.id)}
+                      title="Excluir este arquivo salvo"
+                      className={`p-0.5 rounded-md transition ${
+                        isActive
+                          ? 'hover:bg-white/20 text-white/80 hover:text-white'
+                          : 'hover:bg-rose-500/15 text-muted-theme hover:text-rose-500'
+                      }`}
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Ranking Onde Você Mais Errou + Resumo Visual Contextualizado */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -1019,7 +1268,15 @@ export default function RelatoriosPage() {
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div>
                 <p className="text-xs font-extrabold">Resumo contextualizado dos seus erros</p>
-                <p className="text-[11px] text-muted-theme">{errReportScopeLabel}</p>
+                <p className="text-[11px] text-muted-theme">
+                  {activeSavedReport
+                    ? `Arquivo de ${activeSavedReport.date_label} · ${activeSavedReport.scope_label}${
+                        activeSavedReport.complemented_from_date
+                          ? ` (complementou ${activeSavedReport.complemented_from_date})`
+                          : ''
+                      }`
+                    : errReportScopeLabel}
+                </p>
               </div>
               {errorReportSections && errorReportSections.length > 0 && (
                 <button
@@ -1157,14 +1414,14 @@ export default function RelatoriosPage() {
           <div className="p-3 rounded-2xl bg-rose-500/15 text-rose-600 text-xs">{errMsg}</div>
         )}
 
-        {reports.length === 0 ? (
+        {mentorReports.length === 0 ? (
           <div className="subtle-surface rounded-2xl p-6 text-center space-y-1">
             <FileBarChart2 className="w-8 h-8 mx-auto text-teal-600 opacity-70" />
             <p className="font-bold text-xs">Nenhum diagnóstico IA salvo ainda</p>
           </div>
         ) : (
           <div className="space-y-3">
-            {reports.map((rep) => (
+            {mentorReports.map((rep) => (
               <div key={rep.id} className="subtle-surface rounded-2xl p-5 space-y-2">
                 <div className="flex items-center justify-between border-b border-theme pb-2 text-xs font-bold">
                   <span>Relatório {rep.period_label}</span>

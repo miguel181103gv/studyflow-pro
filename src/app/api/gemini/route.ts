@@ -1347,7 +1347,7 @@ Seja objetivo, use números reais dos dados enviados e evite floreios.`,
     }
 
     if (action === 'summarize_error_report') {
-      const { profileName = '', scopeLabel = '', groupedErrors = [] } = body;
+      const { profileName = '', scopeLabel = '', groupedErrors = [], previousReport = null } = body;
       if (!Array.isArray(groupedErrors) || groupedErrors.length === 0) {
         return NextResponse.json({ error: 'Nenhum erro encontrado para resumir.' }, { status: 400 });
       }
@@ -1356,7 +1356,16 @@ Seja objetivo, use números reais dos dados enviados e evite floreios.`,
       const prompt = `Você é um mentor especialista em concursos públicos (foco em ${profileName || 'Concurso Público'}).
 Abaixo estão os erros reais do aluno filtrados em "${scopeLabel || 'Todas as matérias'}", já agrupados por Matéria e Tópico/Subtópico, incluindo o enunciado, a alternativa que o aluno marcou, o gabarito correto e a explicação/regra de ouro.
 
-DADOS DOS ERROS:
+${previousReport ? `RELATÓRIO ANTERIOR SALVO EM ${previousReport.date || 'data anterior'} (${previousReport.scopeLabel || ''}):
+${JSON.stringify(previousReport.sections || []).slice(0, 10000)}
+
+IMPORTANTE (MODO COMPLEMENTAÇÃO):
+Você está gerando uma NOVA versão que COMPLEMENTA o relatório anterior acima com os erros atuais do aluno.
+- Preserve os pontos relevantes do relatório anterior que continuam importantes.
+- Acrescente os novos erros e confusões encontrados agora, unificando itens repetidos sem duplicar.
+- Quando um erro/confusão for novo ou recorrente em relação ao relatório anterior, deixe isso claro naturalmente no texto (ex: "Voltou a confundir..." ou "Novo ponto: ...").
+
+` : ''}DADOS DOS ERROS ATUAIS:
 ${serialized}
 
 TAREFA:

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useAiProviderName } from '@/lib/useAiProvider';
@@ -1156,7 +1156,63 @@ export default function ProgressoEditalPage() {
   }, [activeTopic?.subject_id, activeTopicId]);
   const activeTopicSub = subjects.find((s) => s.id === activeTopic?.subject_id);
   const activeHighlights = highlights.filter((h) => h.topic_id === activeTopicId);
-  const embedUrl = getYouTubeEmbedUrl(activeTopic?.video_url || videoInput);
+  const ytIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const rawEmbedUrl = getYouTubeEmbedUrl(activeTopic?.video_url || videoInput);
+  const activeYtVideoId = useMemo(() => {
+    if (!rawEmbedUrl) return null;
+    const m = rawEmbedUrl.match(/\/embed\/([A-Za-z0-9_-]{6,})/);
+    return m ? m[1] : null;
+  }, [rawEmbedUrl]);
+
+  // Monta src do YouTube com enablejsapi=1 e retoma do segundo salvo em localStorage ao reabrir a aula
+  const embedUrl = useMemo(() => {
+    if (!rawEmbedUrl) return null;
+    let savedStart = 0;
+    if (activeYtVideoId && typeof window !== 'undefined') {
+      try {
+        const rawSec = localStorage.getItem(`sf_yt_time_${activeYtVideoId}`);
+        const parsed = Number(rawSec);
+        if (Number.isFinite(parsed) && parsed > 5) {
+          savedStart = Math.floor(parsed);
+        }
+      } catch {
+        // ignore
+      }
+    }
+    const sep = rawEmbedUrl.includes('?') ? '&' : '?';
+    const originParam =
+      typeof window !== 'undefined' && window.location?.origin
+        ? `&origin=${encodeURIComponent(window.location.origin)}`
+        : '';
+    const startParam = savedStart > 0 ? `&start=${savedStart}` : '';
+    return `${rawEmbedUrl}${sep}enablejsapi=1&rel=0${originParam}${startParam}`;
+  }, [rawEmbedUrl, activeYtVideoId]);
+
+  // Escuta o tempo atual do player do YouTube (postMessage) e salva automaticamente no localStorage
+  useEffect(() => {
+    if (!activeYtVideoId) return;
+    let lastSavedAt = 0;
+    const onMessage = (event: MessageEvent) => {
+      if (typeof event.origin === 'string' && !event.origin.includes('youtube.com') && !event.origin.includes('youtube-nocookie.com')) {
+        return;
+      }
+      try {
+        const data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+        const ct = data?.info?.currentTime;
+        if (typeof ct === 'number' && Number.isFinite(ct) && ct >= 1) {
+          const now = Date.now();
+          if (now - lastSavedAt >= 2000) {
+            lastSavedAt = now;
+            localStorage.setItem(`sf_yt_time_${activeYtVideoId}`, String(Math.floor(ct)));
+          }
+        }
+      } catch {
+        // ignore non-JSON messages
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [activeYtVideoId]);
 
   async function handleCleanTopicsWithGemini(subjectName: string) {
     if (!newTopicText.trim()) return;
@@ -2684,10 +2740,9 @@ export default function ProgressoEditalPage() {
             </div>
 
             <div className={`flex-1 grid grid-cols-1 overflow-hidden ${showHighlightsPane ? 'lg:grid-cols-4' : 'lg:grid-cols-1'}`}>
-              {/* Esquerda: Player YouTube OU Visualizador PDF */}
+              {/* Esquerda: Player YouTube (sempre montado p/ não reiniciar ao trocar de aba) OU Visualizador PDF / Texto */}
               <div className={`${showHighlightsPane ? 'lg:col-span-3' : 'lg:col-span-1'} ${viewerTab === 'texto' ? 'bg-[var(--bg-page)]' : 'bg-slate-950/90'} flex flex-col overflow-hidden`}>
-                {viewerTab === 'video' ? (
-                  <div className="flex-1 flex flex-col p-4 gap-3 overflow-y-auto">
+                <div className={viewerTab === 'video' ? 'flex-1 flex flex-col p-4 gap-3 overflow-y-auto' : 'hidden'}>
                     <form onSubmit={handleSaveVideo} className="flex flex-wrap gap-2">
                       <input
                         value={videoInput}
@@ -2733,8 +2788,19 @@ export default function ProgressoEditalPage() {
                       </div>
                     ) : embedUrl ? (
                       <iframe
+                        ref={ytIframeRef}
                         src={embedUrl}
                         title={activeTopic.title}
+                        onLoad={() => {
+                          try {
+                            ytIframeRef.current?.contentWindow?.postMessage(
+                              JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }),
+                              '*'
+                            );
+                          } catch {
+                            // ignore
+                          }
+                        }}
                         className="w-full flex-1 min-h-[300px] rounded-2xl border border-white/10"
                         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                         allowFullScreen
@@ -2745,8 +2811,9 @@ export default function ProgressoEditalPage() {
                         <p>Nenhuma videoaula carregada ainda. Clique em &ldquo;Outra aula&rdquo; ou cole um link acima.</p>
                       </div>
                     )}
-                  </div>
-                ) : viewerTab === 'texto' ? (
+                </div>
+
+                {viewerTab === 'texto' ? (
                   <div className="flex-1 overflow-y-auto p-5 sm:p-8 space-y-5">
                     {(() => {
                       const items = getTopicNoteItems(topicNotesMap[activeTopic.id]);
@@ -3042,7 +3109,7 @@ export default function ProgressoEditalPage() {
                       );
                     })()}
                   </div>
-                ) : (
+                ) : viewerTab === 'pdf' ? (
                   (() => {
                     const activePdfs = parseTopicPdfs(activeTopic.pdf_path, activeTopic.pdf_name);
                     const safePdfIdx = Math.min(activePdfIdx, Math.max(0, activePdfs.length - 1));
@@ -3139,7 +3206,7 @@ export default function ProgressoEditalPage() {
                       </div>
                     );
                   })()
-                )}
+                ) : null}
               </div>
 
               {/* Direita: Grifos por Hierarquia de Prioridade (recolhível para ampliar leitura do PDF) */}
