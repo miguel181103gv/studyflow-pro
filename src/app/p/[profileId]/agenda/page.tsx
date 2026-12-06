@@ -199,7 +199,7 @@ type AgendaTab = 'aulas' | 'avaliacoes' | 'cronograma';
 
 export default function AgendaPage() {
   const router = useRouter();
-  const { profile, subjects, topics, reviews, studyLogs, startStopwatch, setSubjectOrder } = useProfile();
+  const { profile, subjects, topics, reviews, studyLogs, partialTopics, setTopicPartial, clearTopicPartial, startStopwatch, setSubjectOrder } = useProfile();
   const [draggedAgendaBlock, setDraggedAgendaBlock] = useState<{ id: string; date: string } | null>(null);
   const { notify } = useGlobal();
 
@@ -564,7 +564,7 @@ export default function AgendaPage() {
     // Adiciona na Agenda qualquer estudo real feito em dias de descanso (ex: domingo) ou matérias extras não agendadas naquele dia
     const appendExtraLoggedBlocks = () => {
       for (const [key, list] of Object.entries(loggedByDateSubject)) {
-        const used = usedLogCount[key] || 0;
+        const used = usedLogs[key] || 0;
         if (used >= list.length) continue;
         const [isoDate, subId] = key.split('__');
         const sub = subjects.find((s) => s.id === subId);
@@ -572,7 +572,7 @@ export default function AgendaPage() {
         for (let i = used; i < list.length; i++) {
           const log = list[i];
           const extraId = `extra-log-${log.id}`;
-          if (ignoredSyncedSet.has(extraId)) continue;
+          if (ignoredSyncSet.has(extraId)) continue;
           const loggedTopics: string[] = [];
           if (log.topic_id) {
             const tp = topics.find((t) => t.id === log.topic_id);

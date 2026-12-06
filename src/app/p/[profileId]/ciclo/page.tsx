@@ -377,7 +377,7 @@ export default function CicloPage() {
         : '';
     const firstPending = subTopicsList.find((t) => !t.studied)?.id || '';
     setModalSelectedTopicIds(swTopicValid ? [swTopicValid] : firstPending ? [firstPending] : []);
-    setMarkTopicsDone(true);
+    setTopicCompletionMode('complete');
     if (useStopwatch && stopwatch.elapsedSeconds > 0) {
       const h = Math.floor(stopwatch.elapsedSeconds / 3600);
       const m = Math.max(1, Math.floor((stopwatch.elapsedSeconds % 3600) / 60));
