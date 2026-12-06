@@ -466,35 +466,76 @@ export default function AgendaPage() {
     notify(`Cronograma "${newPlan.name}" criado e ordem sincronizada com o Ciclo!`, 'success');
   }
 
-  // Mapa completo de sessões registradas no Ciclo de Estudos por (data + matéria)
+  // Mapa consolidado de sessões REAIS do Ciclo de Estudos por (data + matéria)
+  // Exclui Quiz, Questões de Fora, Revisão e Simulado em TODAS as datas e agrupa múltiplos tópicos do mesmo estudo em 1 único bloco!
   const loggedByDateSubject = useMemo(() => {
-    const map: Record<string, typeof studyLogs> = {};
+    type AggLog = {
+      id: string;
+      study_date: string;
+      subject_id: string;
+      duration_seconds: number;
+      questions_total: number;
+      questions_correct: number;
+      stop_point: string;
+      method: string;
+      notes: string;
+      topic_ids: string[];
+    };
+    const grouped: Record<string, AggLog> = {};
     for (const log of studyLogs) {
       if (!log.subject_id || !log.study_date) continue;
-      // Em dias passados (< today), mantém TODOS os estudos registrados visíveis na Agenda.
-      // Para hoje/futuro (>= today), só marca o bloco agendado como concluído quando há sessão real de estudo no Ciclo
-      // (nunca por fazer questões avulsas, quizzes, simulados ou revisões rápidas!).
-      if (log.study_date >= today) {
-        const mLower = (log.method || '').toLowerCase();
-        if (
-          mLower.includes('quiz') ||
-          mLower.includes('questões') ||
-          mLower.includes('questoes') ||
-          mLower.includes('revisão') ||
-          mLower.includes('revisao') ||
-          mLower.includes('simulado') ||
-          log.notes === 'Revisão Geral' ||
-          (log.duration_seconds || 0) < 300
-        ) {
-          continue;
-        }
+      const pLower = (log.period || '').trim().toLowerCase();
+      const mLower = (log.method || '').trim().toLowerCase();
+      if (
+        pLower === 'quiz' ||
+        pLower === 'revisão' ||
+        pLower === 'revisao' ||
+        pLower === 'simulado' ||
+        pLower === 'manual' ||
+        mLower.includes('quiz') ||
+        mLower.includes('questões de fora') ||
+        mLower.includes('questoes de fora') ||
+        mLower.includes('revisão') ||
+        mLower.includes('revisao') ||
+        mLower.includes('simulado') ||
+        log.notes === 'Revisão Geral'
+      ) {
+        continue;
       }
       const key = `${log.study_date}__${log.subject_id}`;
-      if (!map[key]) map[key] = [];
-      map[key].push(log);
+      if (!grouped[key]) {
+        grouped[key] = {
+          id: log.id,
+          study_date: log.study_date,
+          subject_id: log.subject_id,
+          duration_seconds: 0,
+          questions_total: 0,
+          questions_correct: 0,
+          stop_point: '',
+          method: log.method || '',
+          notes: log.notes || '',
+          topic_ids: [],
+        };
+      }
+      const agg = grouped[key];
+      agg.duration_seconds += log.duration_seconds || 0;
+      agg.questions_total += log.questions_total || 0;
+      agg.questions_correct += log.questions_correct || 0;
+      if (!agg.stop_point && log.stop_point) agg.stop_point = log.stop_point;
+      if (!agg.notes && log.notes) agg.notes = log.notes;
+      if (log.topic_id && !agg.topic_ids.includes(log.topic_id)) {
+        agg.topic_ids.push(log.topic_id);
+      }
+    }
+
+    const map: Record<string, AggLog[]> = {};
+    for (const [key, agg] of Object.entries(grouped)) {
+      // Só considera sessão real de estudo (>= 5 min somados na matéria naquele dia)
+      if (agg.duration_seconds < 300) continue;
+      map[key] = [agg];
     }
     return map;
-  }, [studyLogs, today]);
+  }, [studyLogs]);
 
   // Gera blocos SOMENTE se existir um cronograma ativo!
   // Sincroniza automaticamente com o Ciclo de Estudos (quem estudou no Ciclo já aparece como concluído na Agenda!)
@@ -543,9 +584,11 @@ export default function AgendaPage() {
           const clean = t.trim();
           if (clean) loggedTopics.push(clean);
         });
-      } else if (matchedLog.topic_id) {
-        const tp = topics.find((t) => t.id === matchedLog.topic_id);
-        if (tp) loggedTopics.push(tp.title);
+      } else if (matchedLog.topic_ids.length > 0) {
+        for (const tid of matchedLog.topic_ids) {
+          const tp = topics.find((t) => t.id === tid);
+          if (tp && !loggedTopics.includes(tp.title)) loggedTopics.push(tp.title);
+        }
       }
 
       return {
@@ -561,7 +604,7 @@ export default function AgendaPage() {
       };
     };
 
-    // Adiciona na Agenda qualquer estudo real feito em dias de descanso (ex: domingo) ou matérias extras não agendadas naquele dia
+    // Adiciona na Agenda estudos reais feitos pelo Ciclo em dias de descanso (ex: domingo) ou matérias extras fora do agendado
     const appendExtraLoggedBlocks = () => {
       for (const [key, list] of Object.entries(loggedByDateSubject)) {
         const used = usedLogs[key] || 0;
@@ -569,34 +612,32 @@ export default function AgendaPage() {
         const [isoDate, subId] = key.split('__');
         const sub = subjects.find((s) => s.id === subId);
         if (!sub) continue;
-        for (let i = used; i < list.length; i++) {
-          const log = list[i];
-          const extraId = `extra-log-${log.id}`;
-          if (ignoredSyncSet.has(extraId)) continue;
-          const loggedTopics: string[] = [];
-          if (log.topic_id) {
-            const tp = topics.find((t) => t.id === log.topic_id);
-            if (tp) loggedTopics.push(tp.title);
-          }
-          out.push({
-            id: extraId,
-            date: isoDate,
-            subjectId: sub.id,
-            name: sub.name,
-            color: sub.color,
-            minutes: Math.max(1, Math.round((log.duration_seconds || 60) / 60)),
-            done: true,
-            overdue: false,
-            loggedMinutes: Math.max(1, Math.round((log.duration_seconds || 60) / 60)),
-            loggedTopics,
-            loggedQuestions:
-              log.questions_total > 0
-                ? { total: log.questions_total, correct: log.questions_correct }
-                : undefined,
-            loggedStopPoint: log.stop_point || undefined,
-            loggedMethod: log.method || undefined,
-          });
+        const log = list[0];
+        const extraId = `extra-day-${isoDate}-${subId}`;
+        if (ignoredSyncSet.has(extraId)) continue;
+        const loggedTopics: string[] = [];
+        for (const tid of log.topic_ids) {
+          const tp = topics.find((t) => t.id === tid);
+          if (tp && !loggedTopics.includes(tp.title)) loggedTopics.push(tp.title);
         }
+        out.push({
+          id: extraId,
+          date: isoDate,
+          subjectId: sub.id,
+          name: sub.name,
+          color: sub.color,
+          minutes: Math.max(1, Math.round((log.duration_seconds || 60) / 60)),
+          done: true,
+          overdue: false,
+          loggedMinutes: Math.max(1, Math.round((log.duration_seconds || 60) / 60)),
+          loggedTopics,
+          loggedQuestions:
+            log.questions_total > 0
+              ? { total: log.questions_total, correct: log.questions_correct }
+              : undefined,
+          loggedStopPoint: log.stop_point || undefined,
+          loggedMethod: log.method || undefined,
+        });
       }
     };
 

@@ -179,28 +179,35 @@ export default function DashboardPage() {
     if (subjects.length === 0) return null;
     const isMain = (title: string) => !title.trim().startsWith('↳');
 
-    // Mapa de sessões REAIS de estudo já registradas por (data + matéria)
-    // Nunca considera Revisão, Quiz, Questões avulsas, Simulado ou logs curtos (< 5 min) como bloco estudado hoje!
-    const loggedByDateSub: Record<string, number> = {};
+    // Mapa de sessões REAIS do Ciclo de Estudos por (data + matéria)
+    // Exclui Quiz, Questões de Fora, Revisão e Simulado em todas as datas e soma a duração por (data + matéria)
+    const loggedSecByDateSub: Record<string, number> = {};
     for (const l of studyLogs) {
       if (!l.subject_id || !l.study_date) continue;
-      if (l.study_date >= today) {
-        const mLower = (l.method || '').toLowerCase();
-        if (
-          mLower.includes('quiz') ||
-          mLower.includes('questões') ||
-          mLower.includes('questoes') ||
-          mLower.includes('revisão') ||
-          mLower.includes('revisao') ||
-          mLower.includes('simulado') ||
-          l.notes === 'Revisão Geral' ||
-          (l.duration_seconds || 0) < 300
-        ) {
-          continue;
-        }
+      const pLower = (l.period || '').trim().toLowerCase();
+      const mLower = (l.method || '').trim().toLowerCase();
+      if (
+        pLower === 'quiz' ||
+        pLower === 'revisão' ||
+        pLower === 'revisao' ||
+        pLower === 'simulado' ||
+        pLower === 'manual' ||
+        mLower.includes('quiz') ||
+        mLower.includes('questões de fora') ||
+        mLower.includes('questoes de fora') ||
+        mLower.includes('revisão') ||
+        mLower.includes('revisao') ||
+        mLower.includes('simulado') ||
+        l.notes === 'Revisão Geral'
+      ) {
+        continue;
       }
       const k = `${l.study_date}__${l.subject_id}`;
-      loggedByDateSub[k] = (loggedByDateSub[k] || 0) + 1;
+      loggedSecByDateSub[k] = (loggedSecByDateSub[k] || 0) + (l.duration_seconds || 0);
+    }
+    const loggedByDateSub: Record<string, number> = {};
+    for (const [k, secs] of Object.entries(loggedSecByDateSub)) {
+      if (secs >= 300) loggedByDateSub[k] = 1;
     }
 
     // 1. Tenta pegar o próximo bloco pendente da Agenda ativa
