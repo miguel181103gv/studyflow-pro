@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useAiProviderName } from '@/lib/useAiProvider';
 import { useProfile } from '@/components/ProfileProvider';
+import { TopicStudyStatusModal } from '@/components/TopicStudyStatusModal';
 import { CLOUD_SYNC_EVENT, pushQuestionsToCloud, pushTopicNotesToCloud } from '@/lib/cloudSync';
 import { DictionaryText } from '@/components/DictionaryText';
 import { RichHighlightText, extractFormattedClipboardText } from '@/components/RichHighlightText';
@@ -291,6 +292,9 @@ export default function ProgressoEditalPage() {
     deleteSubjectsBatch,
     flashcards,
     errors,
+    partialTopics,
+    setTopicPartial,
+    clearTopicPartial,
     toggleTopicStudied,
     deleteReviewsForTopic,
     toggleSubjectStudied,
@@ -828,18 +832,36 @@ export default function ProgressoEditalPage() {
     setPendingDifficultyTopic(null);
   }
 
-  async function handleTopicCheck(topic: Topic) {
-    const willBeStudied = !topic.studied;
-    if (!willBeStudied) {
+  const [statusModalTopic, setStatusModalTopic] = useState<Topic | null>(null);
+
+  function handleTopicCheck(topic: Topic) {
+    setStatusModalTopic(topic);
+  }
+
+  async function applyTopicComplete(topic: Topic) {
+    clearTopicPartial(topic.id);
+    if (!topic.studied) {
+      await toggleTopicStudied(topic);
+      setPendingDifficultyTopic(topic);
+    }
+  }
+
+  async function applyTopicPartial(topic: Topic, stopPoint: string) {
+    if (topic.studied) {
+      await toggleTopicStudied(topic);
+    }
+    setTopicPartial(topic.id, stopPoint || 'Em andamento');
+  }
+
+  async function applyTopicUnmark(topic: Topic) {
+    clearTopicPartial(topic.id);
+    if (topic.studied) {
       const topicReviews = reviews.filter((r) => r.topic_id === topic.id);
       if (topicReviews.length > 0) {
         setPendingUncheckTopic({ topic, reviewCount: topicReviews.length });
         return;
       }
-    }
-    await toggleTopicStudied(topic);
-    if (willBeStudied) {
-      setPendingDifficultyTopic(topic);
+      await toggleTopicStudied(topic);
     }
   }
 
@@ -2133,14 +2155,33 @@ export default function ProgressoEditalPage() {
                           <button
                             type="button"
                             onClick={() => handleTopicCheck(topic)}
+                            title={
+                              topic.studied
+                                ? 'Estudo completo — clique para alterar'
+                                : partialTopics[topic.id]
+                                ? `Estudo parcial${partialTopics[topic.id].stopPoint ? ` · Parei em: ${partialTopics[topic.id].stopPoint}` : ''} — clique para atualizar`
+                                : 'Marcar como estudado (completo ou parcial)'
+                            }
                             className="mt-0.5 w-6 h-6 rounded-lg flex items-center justify-center border-2 shrink-0 transition"
-                            style={{
-                              backgroundColor: sc.checkBg,
-                              borderColor: sc.checkBorder,
-                              color: '#ffffff',
-                            }}
+                            style={
+                              !topic.studied && partialTopics[topic.id]
+                                ? {
+                                    backgroundColor: 'rgba(245, 158, 11, 0.18)',
+                                    borderColor: '#f59e0b',
+                                    color: '#d97706',
+                                  }
+                                : {
+                                    backgroundColor: sc.checkBg,
+                                    borderColor: sc.checkBorder,
+                                    color: '#ffffff',
+                                  }
+                            }
                           >
-                            {topic.studied && <Check className="w-4 h-4 stroke-[3]" />}
+                            {topic.studied ? (
+                              <Check className="w-4 h-4 stroke-[3]" />
+                            ) : partialTopics[topic.id] ? (
+                              <span className="text-xs font-black leading-none">◐</span>
+                            ) : null}
                           </button>
                           )}
 
@@ -2190,6 +2231,21 @@ export default function ProgressoEditalPage() {
                                 >
                                   {isSub ? cleanSubtopicDisplay(topic.title) : topic.title}
                                 </button>
+                                {!topic.studied && partialTopics[topic.id] && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleTopicCheck(topic)}
+                                    className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/40 inline-flex items-center gap-1 shrink-0"
+                                    title="Clique para atualizar onde parou ou concluir"
+                                  >
+                                    <span>◐ Parcial</span>
+                                    {partialTopics[topic.id].stopPoint && (
+                                      <span className="font-semibold opacity-90 max-w-[180px] truncate">
+                                        · {partialTopics[topic.id].stopPoint}
+                                      </span>
+                                    )}
+                                  </button>
+                                )}
                                 {mySubCount > 0 && (
                                   <button
                                     type="button"
@@ -3646,6 +3702,18 @@ export default function ProgressoEditalPage() {
           </div>
         </div>
       )}
+      <TopicStudyStatusModal
+        open={Boolean(statusModalTopic)}
+        title={statusModalTopic ? (statusModalTopic.title.trim().startsWith('↳') ? cleanSubtopicDisplay(statusModalTopic.title) : statusModalTopic.title) : ''}
+        subtitle={statusModalTopic ? subjects.find((s) => s.id === statusModalTopic.subject_id)?.name : undefined}
+        isComplete={Boolean(statusModalTopic?.studied)}
+        isPartial={Boolean(statusModalTopic && !statusModalTopic.studied && partialTopics[statusModalTopic.id])}
+        initialStopPoint={statusModalTopic ? partialTopics[statusModalTopic.id]?.stopPoint || '' : ''}
+        onClose={() => setStatusModalTopic(null)}
+        onSelectComplete={() => (statusModalTopic ? applyTopicComplete(statusModalTopic) : undefined)}
+        onSelectPartial={(sp) => (statusModalTopic ? applyTopicPartial(statusModalTopic, sp) : undefined)}
+        onSelectUnmark={() => (statusModalTopic ? applyTopicUnmark(statusModalTopic) : undefined)}
+      />
     </div>
   );
 }

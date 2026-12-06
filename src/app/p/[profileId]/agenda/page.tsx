@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useProfile } from '@/components/ProfileProvider';
+import { TopicStudyStatusModal } from '@/components/TopicStudyStatusModal';
 import { CLOUD_SYNC_EVENT, pushAgendaToCloud } from '@/lib/cloudSync';
 import { useGlobal } from '@/components/GlobalProvider';
 import { getStudyMode } from '@/lib/studyModes';
@@ -560,6 +561,45 @@ export default function AgendaPage() {
       };
     };
 
+    // Adiciona na Agenda qualquer estudo real feito em dias de descanso (ex: domingo) ou matérias extras não agendadas naquele dia
+    const appendExtraLoggedBlocks = () => {
+      for (const [key, list] of Object.entries(loggedByDateSubject)) {
+        const used = usedLogCount[key] || 0;
+        if (used >= list.length) continue;
+        const [isoDate, subId] = key.split('__');
+        const sub = subjects.find((s) => s.id === subId);
+        if (!sub) continue;
+        for (let i = used; i < list.length; i++) {
+          const log = list[i];
+          const extraId = `extra-log-${log.id}`;
+          if (ignoredSyncedSet.has(extraId)) continue;
+          const loggedTopics: string[] = [];
+          if (log.topic_id) {
+            const tp = topics.find((t) => t.id === log.topic_id);
+            if (tp) loggedTopics.push(tp.title);
+          }
+          out.push({
+            id: extraId,
+            date: isoDate,
+            subjectId: sub.id,
+            name: sub.name,
+            color: sub.color,
+            minutes: Math.max(1, Math.round((log.duration_seconds || 60) / 60)),
+            done: true,
+            overdue: false,
+            loggedMinutes: Math.max(1, Math.round((log.duration_seconds || 60) / 60)),
+            loggedTopics,
+            loggedQuestions:
+              log.questions_total > 0
+                ? { total: log.questions_total, correct: log.questions_correct }
+                : undefined,
+            loggedStopPoint: log.stop_point || undefined,
+            loggedMethod: log.method || undefined,
+          });
+        }
+      }
+    };
+
     if (activePlan.followCycle) {
       // Distribuição equilibrada seguindo a ordem e carga proporcional do Ciclo (evita blocos gigantes tipo 210 min + 30 min)
       const resetCyclePool = () =>
@@ -647,6 +687,7 @@ export default function AgendaPage() {
           cursorIdx = (chosen + 1) % orderedSubjects.length;
         }
       }
+      appendExtraLoggedBlocks();
       return out;
     }
 
@@ -690,6 +731,7 @@ export default function AgendaPage() {
         });
       }
     }
+    appendExtraLoggedBlocks();
     return out;
   }, [activePlan, subjects, topics, today, loggedByDateSubject]);
 
@@ -856,6 +898,8 @@ export default function AgendaPage() {
       );
     }
   }
+
+  const [statusModalBlock, setStatusModalBlock] = useState<ScheduledBlock | null>(null);
 
   function toggleBlockDone(blockId: string, currentlyDone?: boolean) {
     if (!activePlan) return;
@@ -1945,18 +1989,38 @@ export default function AgendaPage() {
                                     ))}
                                   </div>
                                 )}
+                                {!b.done && partialTopics[`block:${b.id}`] && (
+                                  <div className="rounded-lg bg-amber-500/12 border border-amber-500/35 px-2 py-1 text-[10px] text-amber-800 dark:text-amber-200 leading-snug">
+                                    <span className="font-extrabold">◐ Parcial</span>
+                                    {partialTopics[`block:${b.id}`].stopPoint && (
+                                      <span> · Parei em: {partialTopics[`block:${b.id}`].stopPoint}</span>
+                                    )}
+                                  </div>
+                                )}
                                 <div className="flex flex-wrap items-center gap-1.5 pt-1">
                                   <button
                                     type="button"
-                                    onClick={() => toggleBlockDone(b.id, b.done)}
-                                    title={b.done ? 'Desmarcar' : 'Concluir bloco'}
+                                    onClick={() => setStatusModalBlock(b)}
+                                    title={
+                                      b.done
+                                        ? 'Concluído — clique para alterar'
+                                        : partialTopics[`block:${b.id}`]
+                                        ? `Parcial${partialTopics[`block:${b.id}`].stopPoint ? ` · Parei em: ${partialTopics[`block:${b.id}`].stopPoint}` : ''}`
+                                        : 'Marcar estudo (completo ou parcial)'
+                                    }
                                     className={`p-1 rounded-lg ${
                                       b.done
                                         ? 'bg-emerald-600 text-white'
+                                        : partialTopics[`block:${b.id}`]
+                                        ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/50'
                                         : 'card-surface hover:bg-emerald-600 hover:text-white'
                                     }`}
                                   >
-                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                    {!b.done && partialTopics[`block:${b.id}`] ? (
+                                      <span className="text-xs font-black leading-none px-0.5">◐</span>
+                                    ) : (
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                    )}
                                   </button>
                                   <button
                                     type="button"
@@ -2594,7 +2658,7 @@ export default function AgendaPage() {
                       <div className="flex flex-wrap items-center gap-2 pt-1">
                         <button
                           type="button"
-                          onClick={() => toggleBlockDone(b.id, b.done)}
+                          onClick={() => setStatusModalBlock(b)}
                           className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition ${
                             b.done
                               ? 'bg-emerald-600 text-white'
@@ -2990,6 +3054,36 @@ export default function AgendaPage() {
           </div>
         </div>
       )}
+      <TopicStudyStatusModal
+        open={Boolean(statusModalBlock)}
+        title={statusModalBlock?.name || ''}
+        subtitle={statusModalBlock?.plannedTopics?.length ? statusModalBlock.plannedTopics.join(' · ') : undefined}
+        isComplete={Boolean(statusModalBlock?.done)}
+        isPartial={Boolean(statusModalBlock && !statusModalBlock.done && partialTopics[`block:${statusModalBlock.id}`])}
+        initialStopPoint={statusModalBlock ? partialTopics[`block:${statusModalBlock.id}`]?.stopPoint || '' : ''}
+        onClose={() => setStatusModalBlock(null)}
+        onSelectComplete={() => {
+          if (!statusModalBlock) return;
+          clearTopicPartial(`block:${statusModalBlock.id}`);
+          if (!statusModalBlock.done) {
+            toggleBlockDone(statusModalBlock.id, false);
+          }
+        }}
+        onSelectPartial={(sp) => {
+          if (!statusModalBlock) return;
+          if (statusModalBlock.done) {
+            toggleBlockDone(statusModalBlock.id, true);
+          }
+          setTopicPartial(`block:${statusModalBlock.id}`, sp || 'Em andamento');
+        }}
+        onSelectUnmark={() => {
+          if (!statusModalBlock) return;
+          clearTopicPartial(`block:${statusModalBlock.id}`);
+          if (statusModalBlock.done) {
+            toggleBlockDone(statusModalBlock.id, true);
+          }
+        }}
+      />
     </div>
   );
 }

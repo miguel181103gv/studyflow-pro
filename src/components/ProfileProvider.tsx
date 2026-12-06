@@ -17,6 +17,13 @@ import {
   readStandbySubjectIds,
   writeStandbySubjectIds,
 } from '@/lib/cloudSync';
+import {
+  PartialTopicsMap,
+  mergePartialTopicsFromCloud,
+  pushPartialTopicsToCloud,
+  readLocalPartialTopics,
+  writeLocalPartialTopics,
+} from '@/lib/partialTopicsSync';
 import type {
   AIReport,
   ErrorEntry,
@@ -90,6 +97,9 @@ interface ProfileContextValue {
   deleteTopic: (topicId: string) => Promise<void>;
   migrateAndDeleteTopics: (topicIds: string[], targetTopicId: string | null) => Promise<void>;
   deleteSubjectsBatch: (subjectIds: string[]) => Promise<void>;
+  partialTopics: PartialTopicsMap;
+  setTopicPartial: (key: string, stopPoint: string) => void;
+  clearTopicPartial: (key: string) => void;
   toggleTopicStudied: (topic: Topic) => Promise<void>;
   toggleSubjectStudied: (subjectId: string, markAll: boolean) => Promise<void>;
   toggleTopicPriority: (topic: Topic) => Promise<void>;
@@ -145,6 +155,9 @@ export function ProfileProvider({
   const [profile, setProfile] = useState<Profile | null>(null);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [standbySubjectIds, setStandbySubjectIds] = useState<string[]>([]);
+  const [partialTopics, setPartialTopics] = useState<PartialTopicsMap>(() =>
+    readLocalPartialTopics(profileId)
+  );
   const [topics, setTopics] = useState<Topic[]>([]);
   const [highlights, setHighlights] = useState<TopicHighlight[]>([]);
   const [studyLogs, setStudyLogs] = useState<StudyLog[]>([]);
@@ -560,6 +573,7 @@ export function ProfileProvider({
     const agendaSyncRow = allReports.find((r) => String(r.period_type) === '__SYNC_AGENDA__');
     const simGenSyncRow = allReports.find((r) => String(r.period_type) === '__SYNC_SIMULADOS_GEN__');
     const standbySyncRow = allReports.find((r) => String(r.period_type) === '__SYNC_STANDBY__');
+    const partialSyncRow = allReports.find((r) => String(r.period_type) === '__SYNC_PARTIAL_TOPICS__');
     const jurisSyncRow = allReports.find((r) => String(r.period_type) === '__SYNC_JURISPRUDENCIA__');
     mergeTopicNotesFromCloud(user.id, profileId, notesSyncRow?.content_markdown);
     mergeQuestionsFromCloud(user.id, profileId, questionsSyncRow?.content_markdown);
@@ -573,6 +587,12 @@ export function ProfileProvider({
       standbySyncRow?.content_markdown
     );
     setStandbySubjectIds(mergedStandby);
+    const mergedPartial = mergePartialTopicsFromCloud(
+      user.id,
+      profileId,
+      partialSyncRow?.content_markdown
+    );
+    setPartialTopics(mergedPartial);
     setReports(allReports.filter((r) => !String(r.period_type || '').startsWith('__SYNC_')));
     setFlashcards((fcRes?.data as Flashcard[]) || []);
 
@@ -954,8 +974,34 @@ export function ProfileProvider({
     });
   };
 
+  const setTopicPartial = (key: string, stopPoint: string) => {
+    setPartialTopics((prev) => {
+      const next: PartialTopicsMap = {
+        ...prev,
+        [key]: { stopPoint: stopPoint.trim(), updatedAt: new Date().toISOString() },
+      };
+      writeLocalPartialTopics(profileId, next);
+      if (userId && profileId) void pushPartialTopicsToCloud(userId, profileId, next);
+      return next;
+    });
+  };
+
+  const clearTopicPartial = (key: string) => {
+    setPartialTopics((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      writeLocalPartialTopics(profileId, next);
+      if (userId && profileId) void pushPartialTopicsToCloud(userId, profileId, next);
+      return next;
+    });
+  };
+
   const toggleTopicStudied = async (topic: Topic) => {
     const nextStudied = !topic.studied;
+    if (nextStudied) {
+      clearTopicPartial(topic.id);
+    }
     const studiedAt = nextStudied ? new Date().toISOString() : null;
     setTopics((prev) =>
       prev.map((t) =>
@@ -1717,6 +1763,9 @@ export function ProfileProvider({
         deleteTopic,
         migrateAndDeleteTopics,
         deleteSubjectsBatch,
+        partialTopics,
+        setTopicPartial,
+        clearTopicPartial,
         toggleTopicStudied,
         toggleSubjectStudied,
         toggleTopicPriority,

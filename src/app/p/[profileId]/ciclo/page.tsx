@@ -76,13 +76,16 @@ export default function CicloPage() {
     addStudyLog,
     deleteStudyLog,
     deleteSubjectsBatch,
+    partialTopics,
+    setTopicPartial,
+    clearTopicPartial,
     toggleTopicStudied,
   } = useProfile();
 
   const [showModal, setShowModal] = useState(false);
   const [modalSubjectId, setModalSubjectId] = useState('');
   const [modalSelectedTopicIds, setModalSelectedTopicIds] = useState<string[]>([]);
-  const [markTopicsDone, setMarkTopicsDone] = useState(true);
+  const [topicCompletionMode, setTopicCompletionMode] = useState<'none' | 'complete' | 'partial'>('complete');
   const [modalHours, setModalHours] = useState('1');
   const [modalMinutes, setModalMinutes] = useState('0');
   const [modalDate, setModalDate] = useState(todayISO());
@@ -455,12 +458,22 @@ export default function CicloPage() {
     }
 
     let markedCount = 0;
-    if (markTopicsDone && selectedTopicObjs.length > 0) {
+    let partialCount = 0;
+    if (topicCompletionMode === 'complete' && selectedTopicObjs.length > 0) {
       for (const tp of selectedTopicObjs) {
+        clearTopicPartial(tp.id);
         if (!tp.studied) {
           await toggleTopicStudied(tp);
           markedCount++;
         }
+      }
+    } else if (topicCompletionMode === 'partial' && selectedTopicObjs.length > 0) {
+      for (const tp of selectedTopicObjs) {
+        if (tp.studied) {
+          await toggleTopicStudied(tp);
+        }
+        setTopicPartial(tp.id, modalStopPoint.trim() || 'Em andamento');
+        partialCount++;
       }
     }
 
@@ -477,7 +490,12 @@ export default function CicloPage() {
     }
     setSaving(false);
     setShowModal(false);
-    if (markedCount > 0) {
+    if (partialCount > 0) {
+      notify(
+        `Estudo registrado e ${partialCount} tópico(s) marcado(s) como PARCIAL${modalStopPoint.trim() ? ` (parei em: ${modalStopPoint.trim()})` : ''}!`,
+        'success'
+      );
+    } else if (markedCount > 0) {
       notify(
         `Sessão salva! ${markedCount} ${markedCount === 1 ? 'tópico abatido' : 'tópicos abatidos'} da Agenda e próximos atualizados!`,
         'success'
@@ -1302,15 +1320,51 @@ export default function CicloPage() {
                     )}
 
                     {modalSelectedTopicIds.length > 0 && (
-                      <label className="flex items-center gap-2 text-[11px] font-semibold text-teal-700 dark:text-teal-300 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={markTopicsDone}
-                          onChange={(e) => setMarkTopicsDone(e.target.checked)}
-                          className="rounded accent-teal-600"
-                        />
-                        Marcar como vistos no Edital Verticalizado e abater automaticamente da Agenda (atualiza os próximos tópicos)
-                      </label>
+                      <div className="rounded-xl subtle-surface border border-theme p-2.5 space-y-2">
+                        <p className="text-[11px] font-bold text-muted-theme">
+                          O estudo {modalSelectedTopicIds.length === 1 ? 'deste tópico' : 'destes tópicos'} foi completo ou parcial?
+                        </p>
+                        <div className="grid grid-cols-3 gap-1.5 text-[11px] font-bold">
+                          <button
+                            type="button"
+                            onClick={() => setTopicCompletionMode('complete')}
+                            className={`px-2 py-1.5 rounded-lg border transition ${
+                              topicCompletionMode === 'complete'
+                                ? 'bg-emerald-600 text-white border-emerald-600'
+                                : 'card-surface border-theme text-emerald-700 dark:text-emerald-300'
+                            }`}
+                          >
+                            ✓ Completo
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTopicCompletionMode('partial')}
+                            className={`px-2 py-1.5 rounded-lg border transition ${
+                              topicCompletionMode === 'partial'
+                                ? 'bg-amber-500 text-white border-amber-500'
+                                : 'card-surface border-theme text-amber-700 dark:text-amber-300'
+                            }`}
+                          >
+                            ◐ Parcial
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTopicCompletionMode('none')}
+                            className={`px-2 py-1.5 rounded-lg border transition ${
+                              topicCompletionMode === 'none'
+                                ? 'bg-slate-700 text-white border-slate-700'
+                                : 'card-surface border-theme text-muted-theme'
+                            }`}
+                          >
+                            Não alterar
+                          </button>
+                        </div>
+                        {topicCompletionMode === 'partial' && (
+                          <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                            Ficará marcado como <strong>Parcial (◐)</strong> no Edital com o texto preenchido em <strong>Onde parou</strong> abaixo.
+                          </p>
+                        )}
+                      </div>
                     )}
                   </div>
                 );
