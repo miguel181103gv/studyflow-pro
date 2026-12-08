@@ -367,10 +367,15 @@ export default function DashboardPage() {
       }
     }
 
-    // 2. Fallback: próxima matéria pendente no Ciclo de Estudos atual
-    const cycleLogs = cycleResetAt
+    // 2. Fallback: próxima matéria pendente no Ciclo de Estudos atual (exclui horas de revisão)
+    const cycleLogs = (cycleResetAt
       ? studyLogs.filter((l) => l.created_at >= cycleResetAt)
-      : studyLogs;
+      : studyLogs
+    ).filter((l) => {
+      const m = (l.method || '').toLowerCase();
+      const p = (l.period || '').toLowerCase();
+      return !m.includes('revis') && p !== 'revisão' && p !== 'revisao' && l.notes !== 'Revisão Geral';
+    });
     const nextInCycle =
       subjects.find((s) => {
         const studiedSecs = cycleLogs

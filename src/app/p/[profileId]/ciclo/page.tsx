@@ -149,9 +149,17 @@ export default function CicloPage() {
     (acc, s) => acc + s.cycle_hours * 60 + s.cycle_minutes,
     0
   );
-  const cycleLogs = cycleResetAt
+  const isReviewLog = (l: { method?: string | null; notes?: string | null; period?: string | null }) => {
+    const m = (l.method || '').toLowerCase();
+    const p = (l.period || '').toLowerCase();
+    return m.includes('revis') || p === 'revisão' || p === 'revisao' || l.notes === 'Revisão Geral';
+  };
+
+  // Horas de revisão NÃO contam para o Ciclo nem para as matérias individuais (contam apenas para o total geral de horas)
+  const cycleLogs = (cycleResetAt
     ? studyLogs.filter((l) => l.created_at > cycleResetAt)
-    : studyLogs;
+    : studyLogs
+  ).filter((l) => !isReviewLog(l));
   const cycleStudiedSeconds = cycleLogs.reduce((acc, l) => acc + l.duration_seconds, 0);
   const totalStudiedSeconds = studyLogs.reduce((acc, l) => acc + l.duration_seconds, 0);
 
@@ -524,15 +532,30 @@ export default function CicloPage() {
   const totalAllSeconds = studyLogs.reduce((acc, l) => acc + l.duration_seconds, 0);
   const avgDaily7Seconds = Math.round(last7Seconds / 7);
 
-  const hoursBySubject = subjects
-    .map((s) => {
+  const reviewAllSeconds = studyLogs
+    .filter((l) => isReviewLog(l))
+    .reduce((acc, l) => acc + l.duration_seconds, 0);
+
+  const hoursBySubject = [
+    ...subjects.map((s) => {
       const secs = studyLogs
-        .filter((l) => l.subject_id === s.id)
+        .filter((l) => l.subject_id === s.id && !isReviewLog(l))
         .reduce((acc, l) => acc + l.duration_seconds, 0);
       const pct = totalAllSeconds > 0 ? Math.round((secs / totalAllSeconds) * 100) : 0;
       return { id: s.id, name: s.name, color: s.color || '#0d9488', secs, pct };
-    })
-    .sort((a, b) => b.secs - a.secs);
+    }),
+    ...(reviewAllSeconds > 0
+      ? [
+          {
+            id: '__review__',
+            name: 'Revisão',
+            color: '#f59e0b',
+            secs: reviewAllSeconds,
+            pct: totalAllSeconds > 0 ? Math.round((reviewAllSeconds / totalAllSeconds) * 100) : 0,
+          },
+        ]
+      : []),
+  ].sort((a, b) => b.secs - a.secs);
 
   return (
     <div className="space-y-6">
@@ -1071,6 +1094,9 @@ export default function CicloPage() {
             {studyLogs.slice(0, 15).map((log) => {
               const s = subjects.find((sb) => sb.id === log.subject_id);
               const t = topics.find((tp) => tp.id === log.topic_id);
+              const isGeneralRev =
+                isReviewLog(log) &&
+                (log.notes === 'Revisão Geral' || (!log.topic_id && log.questions_total === 0));
               return (
                 <div
                   key={log.id}
@@ -1078,7 +1104,13 @@ export default function CicloPage() {
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-bold text-sm">{s?.name || 'Matéria'}</span>
+                      <span
+                        className={`font-bold text-sm ${
+                          isGeneralRev ? 'text-amber-600 dark:text-amber-400' : ''
+                        }`}
+                      >
+                        {isGeneralRev ? 'Revisão' : s?.name || 'Matéria'}
+                      </span>
                       <span className="text-xs px-2.5 py-0.5 rounded-full card-surface font-medium">
                         {log.method}
                       </span>
@@ -1573,7 +1605,12 @@ export default function CicloPage() {
             {/* Lista de Matérias com Revisões Programadas do Dia (+ outras matérias escondidas opcionalmente) */}
             {(() => {
               const targetDate = revDate || todayISO();
-              const dueReviews = reviews.filter((r) => !r.completed && r.due_date <= targetDate);
+              const dueReviews = reviews.filter((r) => {
+                if (!r.completed && r.due_date <= targetDate) return true;
+                if (r.completed && r.due_date === targetDate) return true;
+                if (r.completed && r.completed_at && r.completed_at.slice(0, 10) === targetDate) return true;
+                return false;
+              });
               const dueBySubject = new Map<string, typeof dueReviews>();
               for (const r of dueReviews) {
                 const arr = dueBySubject.get(r.subject_id) || [];
@@ -1669,25 +1706,30 @@ export default function CicloPage() {
                       <div className="pl-5 pt-1 border-t border-theme/50 space-y-1">
                         {subDueReviews.map((r) => {
                           const tp = topics.find((t) => t.id === r.topic_id);
-                          const checked = revCheckedReviewIds.includes(r.id);
-                          const isOverdue = r.due_date < targetDate;
+                          const alreadyDone = Boolean(r.completed);
+                          const checked = alreadyDone || revCheckedReviewIds.includes(r.id);
+                          const isOverdue = !alreadyDone && r.due_date < targetDate;
                           return (
                             <label
                               key={r.id}
-                              className={`flex items-center gap-2 rounded-lg px-2 py-1 cursor-pointer transition text-[11px] ${
-                                checked
-                                  ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                                  : 'hover:bg-black/5 dark:hover:bg-white/5'
+                              className={`flex items-center gap-2 rounded-lg px-2 py-1 transition text-[11px] ${
+                                alreadyDone
+                                  ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 opacity-85 cursor-default'
+                                  : checked
+                                  ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 cursor-pointer'
+                                  : 'hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer'
                               }`}
                             >
                               <input
                                 type="checkbox"
                                 checked={checked}
-                                onChange={() =>
+                                disabled={alreadyDone}
+                                onChange={() => {
+                                  if (alreadyDone) return;
                                   setRevCheckedReviewIds((prev) =>
                                     prev.includes(r.id) ? prev.filter((id) => id !== r.id) : [...prev, r.id]
-                                  )
-                                }
+                                  );
+                                }}
                                 className="rounded accent-emerald-600 shrink-0"
                               />
                               <span className={`truncate flex-1 ${checked ? 'line-through opacity-80' : 'font-medium'}`}>
@@ -1696,11 +1738,15 @@ export default function CicloPage() {
                               <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-teal-500/12 text-teal-700 dark:text-teal-300 shrink-0">
                                 D+{r.interval_days}
                               </span>
-                              {isOverdue && (
+                              {alreadyDone ? (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 shrink-0">
+                                  Concluída ✓
+                                </span>
+                              ) : isOverdue ? (
                                 <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-rose-500/12 text-rose-600 dark:text-rose-300 shrink-0">
                                   Atrasada
                                 </span>
-                              )}
+                              ) : null}
                             </label>
                           );
                         })}

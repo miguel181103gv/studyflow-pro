@@ -317,22 +317,51 @@ export default function EvolucaoPage() {
       });
   }, [filteredLogs]);
 
-  const bySubjectData = subjects.map((s) => {
-    const sLogs = filteredLogs.filter((l) => l.subject_id === s.id);
-    const q = sLogs.reduce((a, b) => a + b.questions_total, 0);
-    const c = sLogs.reduce((a, b) => a + b.questions_correct, 0);
-    const secs = sLogs.reduce((a, b) => a + b.duration_seconds, 0);
-    return {
-      id: s.id,
-      name: s.name.length > 18 ? `${s.name.slice(0, 18)}…` : s.name,
-      fullName: s.name,
-      Acertos: c,
-      Total: q,
-      pct: calcAccuracy(c, q),
-      hours: Number((secs / 3600).toFixed(1)),
-      color: s.color,
-    };
-  });
+  const isRevLog = (l: { method?: string | null; notes?: string | null; period?: string | null }) => {
+    const m = (l.method || '').toLowerCase();
+    const p = (l.period || '').toLowerCase();
+    return m.includes('revis') || p === 'revisão' || p === 'revisao' || l.notes === 'Revisão Geral';
+  };
+
+  const reviewSecsTotal = filteredLogs
+    .filter((l) => isRevLog(l))
+    .reduce((a, b) => a + b.duration_seconds, 0);
+
+  const bySubjectData = [
+    ...subjects.map((s) => {
+      const sLogs = filteredLogs.filter((l) => l.subject_id === s.id);
+      const q = sLogs.reduce((a, b) => a + b.questions_total, 0);
+      const c = sLogs.reduce((a, b) => a + b.questions_correct, 0);
+      // Horas de revisão não entram nas matérias individuais (ficam na categoria separada "Revisão")
+      const secs = sLogs
+        .filter((l) => !isRevLog(l))
+        .reduce((a, b) => a + b.duration_seconds, 0);
+      return {
+        id: s.id,
+        name: s.name.length > 18 ? `${s.name.slice(0, 18)}…` : s.name,
+        fullName: s.name,
+        Acertos: c,
+        Total: q,
+        pct: calcAccuracy(c, q),
+        hours: Number((secs / 3600).toFixed(1)),
+        color: s.color,
+      };
+    }),
+    ...(reviewSecsTotal > 0
+      ? [
+          {
+            id: '__review__',
+            name: 'Revisão',
+            fullName: 'Revisão (categoria separada)',
+            Acertos: 0,
+            Total: 0,
+            pct: 0,
+            hours: Number((reviewSecsTotal / 3600).toFixed(1)),
+            color: '#f59e0b',
+          },
+        ]
+      : []),
+  ];
 
   const errorCauseMap: Record<string, number> = {};
   errors.forEach((e) => {
