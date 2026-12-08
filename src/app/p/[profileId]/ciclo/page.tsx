@@ -86,6 +86,7 @@ export default function CicloPage() {
   const [modalSubjectId, setModalSubjectId] = useState('');
   const [modalSelectedTopicIds, setModalSelectedTopicIds] = useState<string[]>([]);
   const [topicCompletionMode, setTopicCompletionMode] = useState<'none' | 'complete' | 'partial'>('complete');
+  const [modalTopicSearch, setModalTopicSearch] = useState('');
   const [modalHours, setModalHours] = useState('1');
   const [modalMinutes, setModalMinutes] = useState('0');
   const [modalDate, setModalDate] = useState(todayISO());
@@ -383,9 +384,26 @@ export default function CicloPage() {
       stopwatch.topicId && subTopicsList.some((t) => t.id === stopwatch.topicId)
         ? stopwatch.topicId
         : '';
+    const todayDate = todayISO();
+    const markedTodayIds = subTopicsList
+      .filter(
+        (t) =>
+          (t.studied && t.studied_at?.slice(0, 10) === todayDate) ||
+          (!t.studied && partialTopics[t.id]?.updatedAt?.slice(0, 10) === todayDate)
+      )
+      .map((t) => t.id);
     const firstPending = subTopicsList.find((t) => !t.studied)?.id || '';
-    setModalSelectedTopicIds(swTopicValid ? [swTopicValid] : firstPending ? [firstPending] : []);
-    setTopicCompletionMode('complete');
+    if (swTopicValid) {
+      setModalSelectedTopicIds([swTopicValid]);
+      setTopicCompletionMode('complete');
+    } else if (markedTodayIds.length > 0) {
+      setModalSelectedTopicIds(markedTodayIds);
+      setTopicCompletionMode('none');
+    } else {
+      setModalSelectedTopicIds(firstPending ? [firstPending] : []);
+      setTopicCompletionMode('complete');
+    }
+    setModalTopicSearch('');
     if (useStopwatch && stopwatch.elapsedSeconds > 0) {
       const h = Math.floor(stopwatch.elapsedSeconds / 3600);
       const m = Math.max(1, Math.floor((stopwatch.elapsedSeconds % 3600) / 60));
@@ -1260,10 +1278,22 @@ export default function CicloPage() {
               </div>
 
               {(() => {
-                const unstudiedAll = subjectTopics.filter((t) => !t.studied);
-                const studiedAll = subjectTopics.filter((t) => t.studied);
-                const orderedList = [...unstudiedAll, ...studiedAll];
-                const nextTwoIds = unstudiedAll
+                const targetDay = modalDate || todayISO();
+                const isMarkedTargetDay = (t: (typeof subjectTopics)[number]) =>
+                  (t.studied && t.studied_at?.slice(0, 10) === targetDay) ||
+                  (!t.studied && partialTopics[t.id]?.updatedAt?.slice(0, 10) === targetDay);
+
+                const markedTodayAll = subjectTopics.filter(isMarkedTargetDay);
+                const markedTodayIdSet = new Set(markedTodayAll.map((t) => t.id));
+                const unstudiedRest = subjectTopics.filter((t) => !t.studied && !markedTodayIdSet.has(t.id));
+                const studiedBefore = subjectTopics.filter((t) => t.studied && !markedTodayIdSet.has(t.id));
+                const baseOrdered = [...markedTodayAll, ...unstudiedRest, ...studiedBefore];
+                const searchQ = modalTopicSearch.trim().toLowerCase();
+                const orderedList = searchQ
+                  ? baseOrdered.filter((t) => t.title.toLowerCase().includes(searchQ))
+                  : baseOrdered;
+
+                const nextTwoIds = unstudiedRest
                   .filter((t) => !t.title.trim().startsWith('↳'))
                   .slice(0, 2)
                   .map((t) => t.id);
@@ -1280,7 +1310,7 @@ export default function CicloPage() {
                           </span>
                         )}
                       </label>
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex items-center gap-2.5 flex-wrap">
                         {modalSelectedTopicIds.length > 0 && (
                           <button
                             type="button"
@@ -1290,33 +1320,58 @@ export default function CicloPage() {
                             Limpar (geral)
                           </button>
                         )}
+                        {markedTodayAll.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setModalSelectedTopicIds(markedTodayAll.map((t) => t.id))}
+                            className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline"
+                          >
+                            Marcados hoje ({markedTodayAll.length})
+                          </button>
+                        )}
                         {nextTwoIds.length > 0 && (
                           <button
                             type="button"
                             onClick={() => setModalSelectedTopicIds(nextTwoIds)}
                             className="text-[11px] font-bold text-teal-600 dark:text-teal-400 hover:underline"
                           >
-                            Selecionar os {nextTwoIds.length} previstos da Agenda
+                            Próximos {nextTwoIds.length} da Agenda
                           </button>
                         )}
                       </div>
                     </div>
 
+                    {baseOrdered.length > 6 && (
+                      <input
+                        type="text"
+                        value={modalTopicSearch}
+                        onChange={(e) => setModalTopicSearch(e.target.value)}
+                        placeholder="Filtrar tópico (inclui já marcados no Edital)..."
+                        className="w-full rounded-xl subtle-surface border border-theme px-3 py-1.5 text-xs"
+                      />
+                    )}
+
                     {orderedList.length === 0 ? (
                       <p className="text-xs text-muted-theme subtle-surface rounded-xl px-3 py-2">
-                        Nenhum tópico cadastrado nesta matéria ainda.
+                        {baseOrdered.length === 0
+                          ? 'Nenhum tópico cadastrado nesta matéria ainda.'
+                          : 'Nenhum tópico encontrado com esse filtro.'}
                       </p>
                     ) : (
-                      <div className="max-h-40 overflow-y-auto rounded-2xl subtle-surface border border-theme p-2 space-y-1">
+                      <div className="max-h-52 overflow-y-auto rounded-2xl subtle-surface border border-theme p-2 space-y-1">
                         {orderedList.map((t) => {
                           const isChecked = modalSelectedTopicIds.includes(t.id);
                           const isPlannedToday = nextTwoIds.includes(t.id);
+                          const isTodayMarked = markedTodayIdSet.has(t.id);
+                          const isPartial = !t.studied && Boolean(partialTopics[t.id]);
                           return (
                             <label
                               key={t.id}
                               className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl cursor-pointer text-xs transition ${
                                 isChecked
                                   ? 'bg-teal-500/15 font-bold'
+                                  : isTodayMarked
+                                  ? 'bg-emerald-500/[0.07] hover:bg-emerald-500/12'
                                   : 'hover:bg-black/5 dark:hover:bg-white/5'
                               }`}
                             >
@@ -1332,17 +1387,27 @@ export default function CicloPage() {
                                 }
                                 className="rounded accent-teal-600 shrink-0"
                               />
-                              <span className={`flex-1 truncate ${t.title.trim().startsWith('↳') ? 'pl-3 text-muted-theme' : ''} ${t.studied ? 'line-through opacity-60' : ''}`}>
+                              <span className={`flex-1 truncate ${t.title.trim().startsWith('↳') ? 'pl-3 text-muted-theme' : ''} ${t.studied && !isTodayMarked ? 'opacity-75' : ''}`}>
                                 {t.title}
                               </span>
-                              {isPlannedToday && (
+                              {isTodayMarked && t.studied && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 shrink-0">
+                                  Marcado hoje ✓
+                                </span>
+                              )}
+                              {isPartial && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 shrink-0">
+                                  ◐ Parcial
+                                </span>
+                              )}
+                              {isPlannedToday && !isPartial && (
                                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-600/15 text-teal-700 dark:text-teal-300 shrink-0">
                                   Previsto
                                 </span>
                               )}
-                              {t.studied && (
+                              {t.studied && !isTodayMarked && (
                                 <span className="text-[10px] font-semibold text-emerald-600 shrink-0">
-                                  Já estudado
+                                  Já estudado ✓
                                 </span>
                               )}
                             </label>

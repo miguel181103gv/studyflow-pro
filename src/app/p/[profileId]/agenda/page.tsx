@@ -105,6 +105,7 @@ interface StudyPlan {
   estimatedEndDate: string;
   completedBlockIds: string[];
   ignoredSyncedBlockIds?: string[];
+  extraSlotsByDate?: Record<string, number>;
   movedOverrides: Record<string, string>;
 }
 
@@ -652,14 +653,21 @@ export default function AgendaPage() {
         const iso = addDaysISO(genStart, dayOffset);
         const dow = parseISO(iso).getDay();
         const hours = Number(activePlan.dailyHoursByDow[dow] || 0);
-        if (hours <= 0) continue;
+        const extraSlots = Math.max(0, Number(activePlan.extraSlotsByDate?.[iso] || 0));
+        if (hours <= 0 && extraSlots === 0) continue;
 
-        let availableDayMin = Math.max(30, Math.round(hours * 60 - (activePlan.dailyReviewMinutes || 0)));
-        const targetSlots =
-          fixedPerDay > 0
-            ? fixedPerDay
-            : Math.max(1, Math.round(availableDayMin / (activePlan.blockMinutes || 90)));
-        const slotCap = Math.max(30, Math.round(availableDayMin / targetSlots));
+        const baseDayMin =
+          hours > 0 ? Math.max(30, Math.round(hours * 60 - (activePlan.dailyReviewMinutes || 0))) : 0;
+        const baseSlots =
+          hours > 0
+            ? fixedPerDay > 0
+              ? fixedPerDay
+              : Math.max(1, Math.round(baseDayMin / (activePlan.blockMinutes || 90)))
+            : 0;
+        const extraSlotMin = Math.max(45, activePlan.blockMinutes || 90);
+        let availableDayMin = baseDayMin + extraSlots * extraSlotMin;
+        const targetSlots = baseSlots + extraSlots;
+        const slotCap = Math.max(30, Math.round(availableDayMin / Math.max(1, targetSlots)));
         const usedToday = new Set<number>();
 
         for (let blockIdx = 0; blockIdx < targetSlots && availableDayMin >= 20; blockIdx++) {
@@ -737,17 +745,23 @@ export default function AgendaPage() {
       const iso = addDaysISO(genStart, dayOffset);
       const dow = parseISO(iso).getDay();
       const hours = Number(activePlan.dailyHoursByDow[dow] || 0);
-      if (hours <= 0) continue;
+      const extraSlots = Math.max(0, Number(activePlan.extraSlotsByDate?.[iso] || 0));
+      if (hours <= 0 && extraSlots === 0) continue;
 
-      const netStudyMinutes = Math.max(30, hours * 60 - (activePlan.dailyReviewMinutes || 0));
-      const blocksToday =
-        fixedPerDay > 0
-          ? fixedPerDay
-          : Math.max(1, Math.round(netStudyMinutes / (activePlan.blockMinutes || 90)));
+      const extraSlotMin = Math.max(45, activePlan.blockMinutes || 90);
+      const baseNetMin =
+        hours > 0 ? Math.max(30, hours * 60 - (activePlan.dailyReviewMinutes || 0)) : 0;
+      const baseBlocksToday =
+        hours > 0
+          ? fixedPerDay > 0
+            ? fixedPerDay
+            : Math.max(1, Math.round(baseNetMin / (activePlan.blockMinutes || 90)))
+          : 0;
+      const blocksToday = baseBlocksToday + extraSlots;
       const perBlockMinutes =
-        fixedPerDay > 0
-          ? Math.max(20, Math.round(netStudyMinutes / blocksToday))
-          : activePlan.blockMinutes || 90;
+        hours > 0 && fixedPerDay > 0
+          ? Math.max(20, Math.round((baseNetMin + extraSlots * extraSlotMin) / Math.max(1, blocksToday)))
+          : extraSlotMin;
 
       for (let b = 0; b < blocksToday; b++) {
         const sub = orderedSubjects[subjectIdx % orderedSubjects.length];
@@ -776,20 +790,48 @@ export default function AgendaPage() {
     return out;
   }, [activePlan, subjects, topics, today, loggedByDateSubject]);
 
-  // Atribui ao vivo os próximos 2 tópicos principais não estudados para cada sessão pendente da Agenda
+  // Atribui os tópicos da Agenda preservando no bloco do dia os tópicos já marcados no Edital naquela data
+  // (em vez de pular para o próximo tópico; só adiciona outro no dia se o aluno estudar/marcar outro também)
   const scheduledBlocks: ScheduledBlock[] = useMemo(() => {
     const unstudiedBySub: Record<string, string[]> = {};
+    const studiedOnDateBySub: Record<string, string[]> = {};
     for (const t of topics) {
-      if (!t.studied && isMainTopicTitle(t.title)) {
+      if (t.studied && t.studied_at) {
+        const dIso = t.studied_at.slice(0, 10);
+        const k = `${dIso}__${t.subject_id}`;
+        if (!studiedOnDateBySub[k]) studiedOnDateBySub[k] = [];
+        if (!studiedOnDateBySub[k].includes(t.title)) {
+          studiedOnDateBySub[k].push(t.title);
+        }
+      } else if (!t.studied && isMainTopicTitle(t.title)) {
         if (!unstudiedBySub[t.subject_id]) unstudiedBySub[t.subject_id] = [];
         unstudiedBySub[t.subject_id].push(t.title);
       }
     }
+
     const cursorBySub: Record<string, number> = {};
     const sorted = [...rawScheduledBlocks].sort((a, b) => a.date.localeCompare(b.date));
     const plannedMap = new Map<string, string[]>();
+    const editalTopicsMap = new Map<string, string[]>();
+    const consumedEditalKey = new Set<string>();
 
     for (const blk of sorted) {
+      const editalKey = `${blk.date}__${blk.subjectId}`;
+      const markedOnBlkDate = !consumedEditalKey.has(editalKey)
+        ? studiedOnDateBySub[editalKey] || []
+        : [];
+
+      if (markedOnBlkDate.length > 0) {
+        consumedEditalKey.add(editalKey);
+        const merged = [...(blk.loggedTopics || [])];
+        for (const title of markedOnBlkDate) {
+          if (!merged.includes(title)) merged.push(title);
+        }
+        editalTopicsMap.set(blk.id, merged);
+        // Não substitui o bloco de hoje pelos próximos tópicos não estudados!
+        continue;
+      }
+
       if (blk.done || blk.date < today) continue;
       const list = unstudiedBySub[blk.subjectId] || [];
       const cur = cursorBySub[blk.subjectId] || 0;
@@ -800,10 +842,14 @@ export default function AgendaPage() {
       }
     }
 
-    const mapped = rawScheduledBlocks.map((b) => ({
-      ...b,
-      plannedTopics: plannedMap.get(b.id) || [],
-    }));
+    const mapped = rawScheduledBlocks.map((b) => {
+      const mergedLogged = editalTopicsMap.get(b.id);
+      return {
+        ...b,
+        loggedTopics: mergedLogged ?? b.loggedTopics,
+        plannedTopics: mergedLogged ? [] : plannedMap.get(b.id) || [],
+      };
+    });
     const orderMap = activePlan?.blockOrderByDay;
     if (!orderMap) return mapped;
     return [...mapped].sort((a, b) => {
@@ -941,6 +987,30 @@ export default function AgendaPage() {
   }
 
   const [statusModalBlock, setStatusModalBlock] = useState<ScheduledBlock | null>(null);
+
+  function adjustDayExtraSlot(iso: string, delta: 1 | -1) {
+    if (!activePlan) return;
+    updateActivePlan((p) => {
+      const prevMap = p.extraSlotsByDate || {};
+      const nextVal = Math.max(0, (prevMap[iso] || 0) + delta);
+      const nextMap = { ...prevMap };
+      if (nextVal === 0) {
+        delete nextMap[iso];
+      } else {
+        nextMap[iso] = nextVal;
+      }
+      return {
+        ...p,
+        extraSlotsByDate: nextMap,
+      };
+    });
+    notify(
+      delta > 0
+        ? `Próxima matéria adicionada em ${formatDateBR(iso).slice(0, 5)} e restante da agenda reorganizado!`
+        : `Matéria extra removida de ${formatDateBR(iso).slice(0, 5)} e agenda reorganizada!`,
+      'success'
+    );
+  }
 
   function toggleBlockDone(blockId: string, currentlyDone?: boolean) {
     if (!activePlan) return;
@@ -1940,15 +2010,35 @@ export default function AgendaPage() {
                             : ''
                         }`}
                       >
-                        <div className="flex items-center justify-between border-b border-theme pb-1.5">
+                        <div className="flex items-center justify-between gap-1 border-b border-theme pb-1.5">
                           <span className="text-xs font-bold">{DAY_LABELS[dow]}</span>
-                          <span
-                            className={`text-[11px] font-bold px-1.5 py-0.5 rounded-md ${
-                              isToday ? 'bg-teal-600 text-white' : 'text-muted-theme'
-                            }`}
-                          >
-                            {formatDateBR(iso).slice(0, 5)}
-                          </span>
+                          <div className="flex items-center gap-1">
+                            {(activePlan?.extraSlotsByDate?.[iso] || 0) > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => adjustDayExtraSlot(iso, -1)}
+                                title="Remover 1 matéria extra deste dia"
+                                className="w-5 h-5 rounded-md bg-rose-500/12 text-rose-600 dark:text-rose-300 hover:bg-rose-500/20 text-[11px] font-extrabold flex items-center justify-center"
+                              >
+                                −
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => adjustDayExtraSlot(iso, 1)}
+                              title="Adicionar próxima matéria neste dia e reorganizar o resto"
+                              className="px-1.5 h-5 rounded-md bg-teal-600/12 text-teal-700 dark:text-teal-300 hover:bg-teal-600 hover:text-white text-[10px] font-extrabold inline-flex items-center transition"
+                            >
+                              + Mat.
+                            </button>
+                            <span
+                              className={`text-[11px] font-bold px-1.5 py-0.5 rounded-md ${
+                                isToday ? 'bg-teal-600 text-white' : 'text-muted-theme'
+                              }`}
+                            >
+                              {formatDateBR(iso).slice(0, 5)}
+                            </span>
+                          </div>
                         </div>
                         {dayBlocks.length === 0 ? (
                           <p className="text-[11px] text-muted-theme text-center py-4">Descanso</p>
