@@ -653,9 +653,7 @@ export default function AgendaPage() {
         const iso = addDaysISO(genStart, dayOffset);
         const dow = parseISO(iso).getDay();
         const hours = Number(activePlan.dailyHoursByDow[dow] || 0);
-        const extraSlots = Math.max(0, Number(activePlan.extraSlotsByDate?.[iso] || 0));
-        if (hours <= 0 && extraSlots === 0) continue;
-
+        const slotDelta = Number(activePlan.extraSlotsByDate?.[iso] || 0);
         const baseDayMin =
           hours > 0 ? Math.max(30, Math.round(hours * 60 - (activePlan.dailyReviewMinutes || 0))) : 0;
         const baseSlots =
@@ -664,10 +662,15 @@ export default function AgendaPage() {
               ? fixedPerDay
               : Math.max(1, Math.round(baseDayMin / (activePlan.blockMinutes || 90)))
             : 0;
+        const targetSlots = Math.max(0, baseSlots + slotDelta);
+        if (targetSlots <= 0) continue;
+
         const extraSlotMin = Math.max(45, activePlan.blockMinutes || 90);
-        let availableDayMin = baseDayMin + extraSlots * extraSlotMin;
-        const targetSlots = baseSlots + extraSlots;
-        const slotCap = Math.max(30, Math.round(availableDayMin / Math.max(1, targetSlots)));
+        let availableDayMin =
+          slotDelta >= 0
+            ? baseDayMin + slotDelta * extraSlotMin
+            : Math.max(30, Math.round((baseDayMin / Math.max(1, baseSlots)) * targetSlots));
+        const slotCap = Math.max(30, Math.round(availableDayMin / targetSlots));
         const usedToday = new Set<number>();
 
         for (let blockIdx = 0; blockIdx < targetSlots && availableDayMin >= 20; blockIdx++) {
@@ -745,9 +748,7 @@ export default function AgendaPage() {
       const iso = addDaysISO(genStart, dayOffset);
       const dow = parseISO(iso).getDay();
       const hours = Number(activePlan.dailyHoursByDow[dow] || 0);
-      const extraSlots = Math.max(0, Number(activePlan.extraSlotsByDate?.[iso] || 0));
-      if (hours <= 0 && extraSlots === 0) continue;
-
+      const slotDelta = Number(activePlan.extraSlotsByDate?.[iso] || 0);
       const extraSlotMin = Math.max(45, activePlan.blockMinutes || 90);
       const baseNetMin =
         hours > 0 ? Math.max(30, hours * 60 - (activePlan.dailyReviewMinutes || 0)) : 0;
@@ -757,10 +758,11 @@ export default function AgendaPage() {
             ? fixedPerDay
             : Math.max(1, Math.round(baseNetMin / (activePlan.blockMinutes || 90)))
           : 0;
-      const blocksToday = baseBlocksToday + extraSlots;
+      const blocksToday = Math.max(0, baseBlocksToday + slotDelta);
+      if (blocksToday <= 0) continue;
       const perBlockMinutes =
         hours > 0 && fixedPerDay > 0
-          ? Math.max(20, Math.round((baseNetMin + extraSlots * extraSlotMin) / Math.max(1, blocksToday)))
+          ? Math.max(20, Math.round(baseNetMin / Math.max(1, baseBlocksToday)))
           : extraSlotMin;
 
       for (let b = 0; b < blocksToday; b++) {
@@ -853,7 +855,8 @@ export default function AgendaPage() {
     const orderMap = activePlan?.blockOrderByDay;
     if (!orderMap) return mapped;
     return [...mapped].sort((a, b) => {
-      if (a.date !== b.date) return 0;
+      const dateCmp = a.date.localeCompare(b.date);
+      if (dateCmp !== 0) return dateCmp;
       const ord = orderMap[a.date];
       if (!ord || ord.length === 0) return 0;
       const ia = ord.indexOf(a.id);
@@ -990,9 +993,21 @@ export default function AgendaPage() {
 
   function adjustDayExtraSlot(iso: string, delta: 1 | -1) {
     if (!activePlan) return;
+    const dow = parseISO(iso).getDay();
+    const hours = Number(activePlan.dailyHoursByDow[dow] || 0);
+    const fixedPerDay = Number(activePlan.subjectsPerDay || 0);
+    const baseDayMin =
+      hours > 0 ? Math.max(30, Math.round(hours * 60 - (activePlan.dailyReviewMinutes || 0))) : 0;
+    const baseSlots =
+      hours > 0
+        ? fixedPerDay > 0
+          ? fixedPerDay
+          : Math.max(1, Math.round(baseDayMin / (activePlan.blockMinutes || 90)))
+        : 0;
+
     updateActivePlan((p) => {
       const prevMap = p.extraSlotsByDate || {};
-      const nextVal = Math.max(0, (prevMap[iso] || 0) + delta);
+      const nextVal = Math.max(-baseSlots, (prevMap[iso] || 0) + delta);
       const nextMap = { ...prevMap };
       if (nextVal === 0) {
         delete nextMap[iso];
@@ -1007,7 +1022,7 @@ export default function AgendaPage() {
     notify(
       delta > 0
         ? `Próxima matéria adicionada em ${formatDateBR(iso).slice(0, 5)} e restante da agenda reorganizado!`
-        : `Matéria extra removida de ${formatDateBR(iso).slice(0, 5)} e agenda reorganizada!`,
+        : `1 matéria removida de ${formatDateBR(iso).slice(0, 5)} e conteúdo reorganizado nos próximos dias!`,
       'success'
     );
   }
@@ -2013,11 +2028,11 @@ export default function AgendaPage() {
                         <div className="flex items-center justify-between gap-1 border-b border-theme pb-1.5">
                           <span className="text-xs font-bold">{DAY_LABELS[dow]}</span>
                           <div className="flex items-center gap-1">
-                            {(activePlan?.extraSlotsByDate?.[iso] || 0) > 0 && (
+                            {dayBlocks.length > 0 && (
                               <button
                                 type="button"
                                 onClick={() => adjustDayExtraSlot(iso, -1)}
-                                title="Remover 1 matéria extra deste dia"
+                                title="Remover 1 matéria deste dia (reorganiza o conteúdo nos próximos dias)"
                                 className="w-5 h-5 rounded-md bg-rose-500/12 text-rose-600 dark:text-rose-300 hover:bg-rose-500/20 text-[11px] font-extrabold flex items-center justify-center"
                               >
                                 −
@@ -2047,8 +2062,16 @@ export default function AgendaPage() {
                             {dayBlocks.map((b, bIdx) => (
                               <div
                                 key={b.id}
-                                draggable={!b.done}
-                                onDragStart={() => setDraggedAgendaBlock({ id: b.id, date: iso })}
+                                draggable={dayBlocks.length > 1}
+                                onDragStart={(e) => {
+                                  e.dataTransfer.effectAllowed = 'move';
+                                  try {
+                                    e.dataTransfer.setData('text/plain', b.id);
+                                  } catch {
+                                    // ignore
+                                  }
+                                  setDraggedAgendaBlock({ id: b.id, date: iso });
+                                }}
                                 onDragOver={(e) => {
                                   if (draggedAgendaBlock && draggedAgendaBlock.date === iso) {
                                     e.preventDefault();
