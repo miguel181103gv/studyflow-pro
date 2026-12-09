@@ -368,8 +368,18 @@ export default function DashboardPage() {
     }
 
     // 2. Fallback: próxima matéria pendente no Ciclo de Estudos atual (exclui horas de revisão)
+    const resetLocalDate = cycleResetAt
+      ? (() => {
+          const d = new Date(cycleResetAt);
+          if (Number.isNaN(d.getTime())) return null;
+          return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        })()
+      : null;
     const cycleLogs = (cycleResetAt
-      ? studyLogs.filter((l) => l.created_at >= cycleResetAt)
+      ? studyLogs.filter((l) => {
+          if (resetLocalDate && l.study_date && l.study_date < resetLocalDate) return false;
+          return l.created_at >= cycleResetAt;
+        })
       : studyLogs
     ).filter((l) => {
       const m = (l.method || '').toLowerCase();

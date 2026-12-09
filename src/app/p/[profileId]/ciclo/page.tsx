@@ -157,8 +157,18 @@ export default function CicloPage() {
   };
 
   // Horas de revisão NÃO contam para o Ciclo nem para as matérias individuais (contam apenas para o total geral de horas)
+  const resetLocalDate = cycleResetAt
+    ? (() => {
+        const d = new Date(cycleResetAt);
+        if (Number.isNaN(d.getTime())) return null;
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      })()
+    : null;
   const cycleLogs = (cycleResetAt
-    ? studyLogs.filter((l) => l.created_at > cycleResetAt)
+    ? studyLogs.filter((l) => {
+        if (resetLocalDate && l.study_date && l.study_date < resetLocalDate) return false;
+        return l.created_at > cycleResetAt;
+      })
     : studyLogs
   ).filter((l) => !isReviewLog(l));
   const cycleStudiedSeconds = cycleLogs.reduce((acc, l) => acc + l.duration_seconds, 0);

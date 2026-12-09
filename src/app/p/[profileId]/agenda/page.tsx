@@ -106,6 +106,7 @@ interface StudyPlan {
   completedBlockIds: string[];
   ignoredSyncedBlockIds?: string[];
   extraSlotsByDate?: Record<string, number>;
+  skippedSubjectsByDate?: Record<string, string[]>;
   movedOverrides: Record<string, string>;
 }
 
@@ -672,26 +673,33 @@ export default function AgendaPage() {
             : Math.max(30, Math.round((baseDayMin / Math.max(1, baseSlots)) * targetSlots));
         const slotCap = Math.max(30, Math.round(availableDayMin / targetSlots));
         const usedToday = new Set<number>();
+        const skippedForDay = new Set(activePlan.skippedSubjectsByDate?.[iso] || []);
+        let firstSkippedIdx = -1;
 
         for (let blockIdx = 0; blockIdx < targetSlots && availableDayMin >= 20; blockIdx++) {
           if (remainingPool.every((m) => m <= 0)) {
             remainingPool = resetCyclePool();
           }
 
-          // Procura próxima matéria na ordem do ciclo que ainda tem tempo e ainda não foi usada hoje
+          // Procura próxima matéria na ordem do ciclo que ainda tem tempo, não foi usada hoje e não foi removida deste dia
           let chosen = -1;
           for (let step = 0; step < orderedSubjects.length; step++) {
             const idx = (cursorIdx + step) % orderedSubjects.length;
-            if (remainingPool[idx] > 0 && !usedToday.has(idx)) {
+            if (remainingPool[idx] <= 0) continue;
+            if (skippedForDay.has(orderedSubjects[idx].id)) {
+              if (firstSkippedIdx === -1) firstSkippedIdx = idx;
+              continue;
+            }
+            if (!usedToday.has(idx)) {
               chosen = idx;
               break;
             }
           }
-          // Se todas com saldo já foram usadas hoje, pega a próxima com saldo
+          // Se todas não-removidas com saldo já foram usadas hoje, pega a próxima não-removida com saldo
           if (chosen === -1) {
             for (let step = 0; step < orderedSubjects.length; step++) {
               const idx = (cursorIdx + step) % orderedSubjects.length;
-              if (remainingPool[idx] > 0) {
+              if (remainingPool[idx] > 0 && !skippedForDay.has(orderedSubjects[idx].id)) {
                 chosen = idx;
                 break;
               }
@@ -738,12 +746,16 @@ export default function AgendaPage() {
           usedToday.add(chosen);
           cursorIdx = (chosen + 1) % orderedSubjects.length;
         }
+        if (firstSkippedIdx !== -1 && remainingPool[firstSkippedIdx] > 0) {
+          cursorIdx = firstSkippedIdx;
+        }
       }
       appendExtraLoggedBlocks();
       return out;
     }
 
     let subjectIdx = 0;
+    const deferredQueue: typeof orderedSubjects = [];
     for (let dayOffset = 0; dayOffset < 42; dayOffset++) {
       const iso = addDaysISO(genStart, dayOffset);
       const dow = parseISO(iso).getDay();
@@ -765,9 +777,25 @@ export default function AgendaPage() {
           ? Math.max(20, Math.round(baseNetMin / Math.max(1, baseBlocksToday)))
           : extraSlotMin;
 
+      const skippedForDay = new Set(activePlan.skippedSubjectsByDate?.[iso] || []);
       for (let b = 0; b < blocksToday; b++) {
-        const sub = orderedSubjects[subjectIdx % orderedSubjects.length];
-        subjectIdx++;
+        let sub: (typeof orderedSubjects)[number] | null = null;
+        const defIdx = deferredQueue.findIndex((s) => !skippedForDay.has(s.id));
+        if (defIdx !== -1) {
+          sub = deferredQueue.splice(defIdx, 1)[0];
+        } else {
+          for (let tries = 0; tries < orderedSubjects.length; tries++) {
+            const cand = orderedSubjects[subjectIdx % orderedSubjects.length];
+            subjectIdx++;
+            if (skippedForDay.has(cand.id)) {
+              deferredQueue.push(cand);
+              continue;
+            }
+            sub = cand;
+            break;
+          }
+        }
+        if (!sub) break;
         const id = `${activePlan.id}-${iso}-${b}`;
         const finalDate = overrides[id] || iso;
         const syncInfo = resolveCycleSync(id, finalDate, sub.id);
@@ -1014,15 +1042,79 @@ export default function AgendaPage() {
       } else {
         nextMap[iso] = nextVal;
       }
+      const nextSkipped = { ...(p.skippedSubjectsByDate || {}) };
+      if (delta > 0 && nextSkipped[iso]?.length) {
+        const remaining = nextSkipped[iso].slice(0, -1);
+        if (remaining.length === 0) {
+          delete nextSkipped[iso];
+        } else {
+          nextSkipped[iso] = remaining;
+        }
+      }
       return {
         ...p,
         extraSlotsByDate: nextMap,
+        skippedSubjectsByDate: nextSkipped,
       };
     });
     notify(
       delta > 0
         ? `Próxima matéria adicionada em ${formatDateBR(iso).slice(0, 5)} e restante da agenda reorganizado!`
         : `1 matéria removida de ${formatDateBR(iso).slice(0, 5)} e conteúdo reorganizado nos próximos dias!`,
+      'success'
+    );
+  }
+
+  function removeBlockFromDay(block: ScheduledBlock) {
+    if (!activePlan || block.id.startsWith('extra-log-')) return;
+    const iso = block.date;
+    // Se o bloco foi trazido para este dia via Mover, remove o override primeiro
+    if (activePlan.movedOverrides?.[block.id]) {
+      updateActivePlan((p) => {
+        const nextOv = { ...p.movedOverrides };
+        delete nextOv[block.id];
+        return { ...p, movedOverrides: nextOv };
+      });
+      notify(`"${block.name}" devolvida para a programação original.`, 'success');
+      return;
+    }
+
+    const dow = parseISO(iso).getDay();
+    const hours = Number(activePlan.dailyHoursByDow[dow] || 0);
+    const fixedPerDay = Number(activePlan.subjectsPerDay || 0);
+    const baseDayMin =
+      hours > 0 ? Math.max(30, Math.round(hours * 60 - (activePlan.dailyReviewMinutes || 0))) : 0;
+    const baseSlots =
+      hours > 0
+        ? fixedPerDay > 0
+          ? fixedPerDay
+          : Math.max(1, Math.round(baseDayMin / (activePlan.blockMinutes || 90)))
+        : 0;
+
+    updateActivePlan((p) => {
+      const prevMap = p.extraSlotsByDate || {};
+      const nextVal = Math.max(-baseSlots, (prevMap[iso] || 0) - 1);
+      const nextMap = { ...prevMap };
+      if (nextVal === 0) {
+        delete nextMap[iso];
+      } else {
+        nextMap[iso] = nextVal;
+      }
+      const prevSkipped = p.skippedSubjectsByDate?.[iso] || [];
+      const nextSkippedList = prevSkipped.includes(block.subjectId)
+        ? prevSkipped
+        : [...prevSkipped, block.subjectId];
+      return {
+        ...p,
+        extraSlotsByDate: nextMap,
+        skippedSubjectsByDate: {
+          ...(p.skippedSubjectsByDate || {}),
+          [iso]: nextSkippedList,
+        },
+      };
+    });
+    notify(
+      `"${block.name}" removida de ${formatDateBR(iso).slice(0, 5)} e reorganizada nos próximos dias!`,
       'success'
     );
   }
@@ -2028,16 +2120,6 @@ export default function AgendaPage() {
                         <div className="flex items-center justify-between gap-1 border-b border-theme pb-1.5">
                           <span className="text-xs font-bold">{DAY_LABELS[dow]}</span>
                           <div className="flex items-center gap-1">
-                            {dayBlocks.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => adjustDayExtraSlot(iso, -1)}
-                                title="Remover 1 matéria deste dia (reorganiza o conteúdo nos próximos dias)"
-                                className="w-5 h-5 rounded-md bg-rose-500/12 text-rose-600 dark:text-rose-300 hover:bg-rose-500/20 text-[11px] font-extrabold flex items-center justify-center"
-                              >
-                                −
-                              </button>
-                            )}
                             <button
                               type="button"
                               onClick={() => adjustDayExtraSlot(iso, 1)}
@@ -2094,16 +2176,31 @@ export default function AgendaPage() {
                                 }`}
                                 style={{ borderLeftColor: b.color }}
                               >
-                                <button
-                                  type="button"
-                                  onClick={() => setInspectDayIso(iso)}
-                                  title="Clique para ampliar este dia e ver todas as matérias e tópicos"
-                                  className={`text-left w-full font-bold leading-snug hover:text-teal-600 transition ${
-                                    b.done ? 'line-through' : ''
-                                  }`}
-                                >
-                                  {b.name}
-                                </button>
+                                <div className="flex items-start justify-between gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setInspectDayIso(iso)}
+                                    title="Clique para ampliar este dia e ver todas as matérias e tópicos"
+                                    className={`text-left flex-1 font-bold leading-snug hover:text-teal-600 transition ${
+                                      b.done ? 'line-through' : ''
+                                    }`}
+                                  >
+                                    {b.name}
+                                  </button>
+                                  {!b.done && !b.id.startsWith('extra-log-') && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        removeBlockFromDay(b);
+                                      }}
+                                      title="Tirar esta matéria deste dia (reorganiza nos próximos dias sem perder conteúdo)"
+                                      className="p-0.5 rounded-md text-muted-theme hover:text-rose-600 hover:bg-rose-500/15 transition shrink-0"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
                                 <p className="text-[10px] text-muted-theme font-semibold">
                                   {b.loggedMinutes ? 'Estudado: ' : ''}
                                   {b.minutes >= 60
@@ -2844,6 +2941,16 @@ export default function AgendaPage() {
                         >
                           Mover dia
                         </button>
+                        {!b.done && !b.id.startsWith('extra-log-') && (
+                          <button
+                            type="button"
+                            onClick={() => removeBlockFromDay(b)}
+                            title="Remove esta matéria deste dia e reorganiza o conteúdo nos próximos dias"
+                            className="px-3.5 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-600 text-rose-600 dark:text-rose-300 hover:text-white border border-rose-500/25 text-xs font-bold transition"
+                          >
+                            Tirar deste dia
+                          </button>
+                        )}
                         <Link
                           href={`/p/${profile?.id}/estudos`}
                           className="px-3 py-2 rounded-xl text-xs font-bold text-teal-700 dark:text-teal-300 hover:underline ml-auto"

@@ -815,6 +815,7 @@ export async function restoreBackupPayload(params: {
         questions_correct: Number(l.questions_correct) || 0,
         stop_point: String(l.stop_point || ''),
         notes: String(l.notes || ''),
+        ...(l.created_at ? { created_at: String(l.created_at) } : {}),
       };
     })
     .filter((x): x is NonNullable<typeof x> => x !== null);
@@ -838,6 +839,7 @@ export async function restoreBackupPayload(params: {
         due_date: String(r.due_date || new Date().toISOString().slice(0, 10)),
         completed: Boolean(r.completed),
         completed_at: r.completed_at || null,
+        ...(r.created_at ? { created_at: String(r.created_at) } : {}),
       };
     })
     .filter((x): x is NonNullable<typeof x> => x !== null);
@@ -867,6 +869,7 @@ export async function restoreBackupPayload(params: {
         review_count: Number(er.review_count) || 0,
         last_reviewed_at: er.last_reviewed_at || null,
         next_review_date: String(er.next_review_date || new Date().toISOString().slice(0, 10)),
+        ...(er.created_at ? { created_at: String(er.created_at) } : {}),
       };
     })
     .filter((x): x is NonNullable<typeof x> => x !== null);
@@ -893,6 +896,7 @@ export async function restoreBackupPayload(params: {
         repetitions: Number(c.repetitions) || 0,
         due_date: String(c.due_date || new Date().toISOString().slice(0, 10)),
         last_reviewed_at: c.last_reviewed_at || null,
+        ...(c.created_at ? { created_at: String(c.created_at) } : {}),
       };
     })
     .filter((x): x is NonNullable<typeof x> => x !== null && x.front.length > 0);
@@ -913,6 +917,7 @@ export async function restoreBackupPayload(params: {
     duration_minutes: Number(sm.duration_minutes) || 240,
     notes: String(sm.notes || ''),
     subject_scores: Array.isArray(sm.subject_scores) ? sm.subject_scores : [],
+    ...(sm.created_at ? { created_at: String(sm.created_at) } : {}),
   }));
   for (const chunk of chunkArray(simRows, 100)) {
     await supabase.from('simulados').insert(chunk);
@@ -927,6 +932,7 @@ export async function restoreBackupPayload(params: {
     period_label: String(rp.period_label || ''),
     content_markdown: String(rp.content_markdown || ''),
     metrics_snapshot: rp.metrics_snapshot && typeof rp.metrics_snapshot === 'object' ? rp.metrics_snapshot : {},
+    ...(rp.created_at ? { created_at: String(rp.created_at) } : {}),
   }));
   for (const chunk of chunkArray(reportRows, 50)) {
     await supabase.from('ai_reports').insert(chunk);
