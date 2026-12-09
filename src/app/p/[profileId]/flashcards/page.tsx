@@ -34,11 +34,23 @@ function plural(count: number, singular: string, pluralForm: string) {
 }
 
 function cleanCardSide(raw: string): string {
-  return raw
-    .replace(/^\s*\*{1,2}\s*/, '')
-    .replace(/\s*\*{1,2}\s*$/, '')
-    .replace(/^\s*[-*•]\s*/, '')
-    .trim();
+  let s = String(raw || '').trim();
+  let prev = '';
+  while (s !== prev) {
+    prev = s;
+    s = s
+      .replace(/^\s*[-*•]+\s*/, '')
+      .replace(/^\s*\*{1,2}\s*/, '')
+      .replace(/^\s*(?:card|flashcard)\s*#?\d+\s*[:.\-–—]?\s*/i, '')
+      .replace(/^\s*\d+[.)]\s+/, '')
+      .replace(
+        /^\s*(?:\*{1,2})?(?:frente|verso|front|back|pergunta|resposta|quest[ãa]o|gabarito|p|r|q|a)(?:\*{1,2})?\s*[:\-–—]\s*(?:\*{1,2})?/i,
+        ''
+      )
+      .replace(/\s*\*{1,2}\s*$/, '')
+      .trim();
+  }
+  return s;
 }
 
 function parseBulkFlashcards(raw: string): { front: string; back: string }[] {
@@ -57,9 +69,19 @@ function parseBulkFlashcards(raw: string): { front: string; back: string }[] {
   }
   if (results.length > 0) return results;
 
-  // 2) Tabela Markdown (| Frente | Verso |) ou delimitadores por linha (\t, |, ;, ::, =>, ->, —)
+  // 2) Tabela Markdown (| Frente | Verso |), Frente/Verso na mesma linha ou delimitadores (\t, |, ;, ::, =>, ->, —)
   const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
   for (const line of lines) {
+    // Mesmo na mesma linha: "Frente: ... Verso: ..." ou "Pergunta: ... | Resposta: ..."
+    const inlineLabelMatch = line.match(
+      /^(?:(?:card|flashcard)\s*#?\d+\s*[:.\-–—]?\s*)?(?:\d+[.)]\s*)?(?:[-*•]\s*)?(?:\*{1,2})?(?:frente|front|pergunta|quest[ãa]o|p|q)(?:\*{1,2})?\s*[:\-–—]\s*([\s\S]+?)(?:\s*[|;—–-]*\s+)(?:\*{1,2})?(?:verso|back|resposta|gabarito|r|a)(?:\*{1,2})?\s*[:\-–—]\s*([\s\S]+)$/i
+    );
+    if (inlineLabelMatch) {
+      const f = cleanCardSide(inlineLabelMatch[1]);
+      const b = cleanCardSide(inlineLabelMatch[2]);
+      if (f && b) results.push({ front: f, back: b });
+      continue;
+    }
     if (/^\|?[\s:-]+\|[\s|:-]+$/.test(line)) continue;
 
     if (line.startsWith('|') && line.endsWith('|')) {
@@ -448,8 +470,8 @@ export default function FlashcardsPage() {
       list.map((c) => ({
         subject_id: effectiveSubjectId,
         topic_id: targetTopicId || null,
-        front: c.front,
-        back: c.back,
+        front: cleanCardSide(c.front),
+        back: cleanCardSide(c.back),
       }))
     );
     setBulkText('');
@@ -505,8 +527,8 @@ export default function FlashcardsPage() {
             profile_id: profileIdSnap,
             subject_id: subjectIdSnap,
             topic_id: topicIdSnap,
-            front: g.front.trim(),
-            back: g.back.trim(),
+            front: cleanCardSide(g.front),
+            back: cleanCardSide(g.back),
             ease_factor: 2.5,
             interval_days: 0,
             repetitions: 0,
@@ -1292,7 +1314,7 @@ export default function FlashcardsPage() {
                       )}
 
                       <p className="text-[13px] font-semibold leading-snug line-clamp-4 text-[var(--text-main)]">
-                        {card.front}
+                        {cleanCardSide(card.front)}
                       </p>
                     </div>
 
@@ -1367,7 +1389,7 @@ export default function FlashcardsPage() {
                   <p className="text-[11px] uppercase tracking-wider text-muted-theme font-bold">
                     Pergunta (toque ou aperte Espaço)
                   </p>
-                  <p className="text-base sm:text-lg font-bold"><DictionaryText text={activeStudyCard.front} /></p>
+                  <p className="text-base sm:text-lg font-bold"><DictionaryText text={cleanCardSide(activeStudyCard.front)} /></p>
                 </div>
 
                 {revealed ? (
@@ -1376,7 +1398,7 @@ export default function FlashcardsPage() {
                       <p className="text-[11px] uppercase tracking-wider text-emerald-700 dark:text-emerald-300 font-bold">
                         Resposta
                       </p>
-                      <p className="text-sm leading-relaxed"><DictionaryText text={activeStudyCard.back} /></p>
+                      <p className="text-sm leading-relaxed"><DictionaryText text={cleanCardSide(activeStudyCard.back)} /></p>
                     </div>
 
                     <div className="grid grid-cols-4 gap-2 pt-1">
@@ -1476,7 +1498,7 @@ export default function FlashcardsPage() {
               <div className="rounded-2xl subtle-surface border border-theme p-4 space-y-2">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-muted-theme">Frente</p>
                 <p className="text-sm font-semibold leading-relaxed">
-                  <DictionaryText text={card.front} />
+                  <DictionaryText text={cleanCardSide(card.front)} />
                 </p>
               </div>
 
@@ -1486,7 +1508,7 @@ export default function FlashcardsPage() {
                     Verso / Resposta
                   </p>
                   <p className="text-sm leading-relaxed">
-                    <DictionaryText text={card.back} />
+                    <DictionaryText text={cleanCardSide(card.back)} />
                   </p>
                 </div>
               ) : (

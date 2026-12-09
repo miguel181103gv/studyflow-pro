@@ -1996,10 +1996,29 @@ REGRAS OBRIGATÓRIAS:
         cards?: Array<{ front?: string; back?: string }>;
       } | null;
 
+      const stripLabel = (val: string) => {
+        let s = String(val || '').trim();
+        let prev = '';
+        while (s !== prev) {
+          prev = s;
+          s = s
+            .replace(/^\s*[-*•]+\s*/, '')
+            .replace(/^\s*\*{1,2}\s*/, '')
+            .replace(/^\s*(?:card|flashcard)\s*#?\d+\s*[:.\-–—]?\s*/i, '')
+            .replace(/^\s*\d+[.)]\s+/, '')
+            .replace(
+              /^\s*(?:\*{1,2})?(?:frente|verso|front|back|pergunta|resposta|quest[ãa]o|gabarito|p|r|q|a)(?:\*{1,2})?\s*[:\-–—]\s*(?:\*{1,2})?/i,
+              ''
+            )
+            .replace(/\s*\*{1,2}\s*$/, '')
+            .trim();
+        }
+        return s;
+      };
       const cards = (parsed?.cards || [])
         .map((c) => ({
-          front: String(c?.front || '').trim(),
-          back: String(c?.back || '').trim(),
+          front: stripLabel(String(c?.front || '')),
+          back: stripLabel(String(c?.back || '')),
         }))
         .filter((c) => c.front && c.back);
 
