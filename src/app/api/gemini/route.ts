@@ -69,6 +69,222 @@ async function discoverActiveFlashModels(apiKey: string): Promise<string[]> {
   }
 }
 
+
+function decodeHtmlEntities(input: string): string {
+  const named: Record<string, string> = {
+    nbsp: ' ',
+    amp: '&',
+    lt: '<',
+    gt: '>',
+    quot: '"',
+    apos: "'",
+    ordm: 'º',
+    ordf: 'ª',
+    sect: '§',
+    aacute: 'á',
+    Aacute: 'Á',
+    agrave: 'à',
+    Agrave: 'À',
+    acirc: 'â',
+    Acirc: 'Â',
+    atilde: 'ã',
+    Atilde: 'Ã',
+    eacute: 'é',
+    Eacute: 'É',
+    ecirc: 'ê',
+    Ecirc: 'Ê',
+    iacute: 'í',
+    Iacute: 'Í',
+    oacute: 'ó',
+    Oacute: 'Ó',
+    ocirc: 'ô',
+    Ocirc: 'Ô',
+    otilde: 'õ',
+    Otilde: 'Õ',
+    uacute: 'ú',
+    Uacute: 'Ú',
+    uuml: 'ü',
+    Uuml: 'Ü',
+    ccedil: 'ç',
+    Ccedil: 'Ç',
+    ndash: '–',
+    mdash: '—',
+    ldquo: '"',
+    rdquo: '"',
+    lsquo: "'",
+    rsquo: "'",
+  };
+  return input
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
+      const n = parseInt(hex, 16);
+      return Number.isFinite(n) ? String.fromCharCode(n) : '';
+    })
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const n = parseInt(dec, 10);
+      return Number.isFinite(n) ? String.fromCharCode(n) : '';
+    })
+    .replace(/&([a-zA-Z]+);/g, (m, name) => (name in named ? named[name] : m));
+}
+
+function planaltoAtoFolder(year: number): string | null {
+  if (year >= 2023 && year <= 2026) return '_ato2023-2026';
+  if (year >= 2019 && year <= 2022) return '_ato2019-2022';
+  if (year >= 2015 && year <= 2018) return '_ato2015-2018';
+  if (year >= 2011 && year <= 2014) return '_ato2011-2014';
+  if (year >= 2007 && year <= 2010) return '_ato2007-2010';
+  if (year >= 2004 && year <= 2006) return '_ato2004-2006';
+  return null;
+}
+
+function buildPlanaltoCandidateUrls(artClean: string, lawClean: string): string[] {
+  const text = `${artClean} ${lawClean}`.trim();
+  const urls: string[] = [];
+
+  // Lei Complementar
+  const lcMatch = text.match(/lei\s+complementar\s*(?:n[º°o.]*\s*)?(\d+(?:\.\d+)?)(?:\/(\d{2,4}))?/i);
+  if (lcMatch) {
+    const num = lcMatch[1].replace(/\./g, '');
+    urls.push(`https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp${num}compilado.htm`);
+    urls.push(`https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp${num}.htm`);
+  }
+
+  // Decreto-Lei
+  const delMatch = text.match(/decreto[-\s]lei\s*(?:n[º°o.]*\s*)?(\d+(?:\.\d+)?)(?:\/(\d{2,4}))?/i);
+  if (delMatch) {
+    const num = delMatch[1].replace(/\./g, '');
+    urls.push(`https://www.planalto.gov.br/ccivil_03/decreto-lei/del${num}compilado.htm`);
+    urls.push(`https://www.planalto.gov.br/ccivil_03/decreto-lei/del${num}.htm`);
+  }
+
+  // Lei Ordinária
+  const leiMatch = text.match(/(?<!complementar\s)(?<!decreto[-\s])\blei\s*(?:federal\s*)?(?:n[º°o.]*\s*)?(\d+(?:\.\d+)?)(?:\/(\d{2,4}))?/i);
+  if (leiMatch && !lcMatch && !delMatch) {
+    const num = leiMatch[1].replace(/\./g, '');
+    let year = leiMatch[2] ? parseInt(leiMatch[2], 10) : 0;
+    if (year > 0 && year < 100) year += year >= 30 ? 1900 : 2000;
+    if (year >= 2004) {
+      const ato = planaltoAtoFolder(year);
+      if (ato) {
+        urls.push(`https://www.planalto.gov.br/ccivil_03/${ato}/${year}/lei/l${num}compilado.htm`);
+        urls.push(`https://www.planalto.gov.br/ccivil_03/${ato}/${year}/lei/l${num}.htm`);
+      }
+    } else if (year === 2002 || year === 2003) {
+      urls.push(`https://www.planalto.gov.br/ccivil_03/leis/${year}/l${num}compilada.htm`);
+      urls.push(`https://www.planalto.gov.br/ccivil_03/leis/${year}/l${num}compilado.htm`);
+      urls.push(`https://www.planalto.gov.br/ccivil_03/leis/${year}/l${num}.htm`);
+    } else {
+      urls.push(`https://www.planalto.gov.br/ccivil_03/leis/l${num}compilado.htm`);
+      urls.push(`https://www.planalto.gov.br/ccivil_03/leis/l${num}compilada.htm`);
+      urls.push(`https://www.planalto.gov.br/ccivil_03/leis/l${num}.htm`);
+      urls.push(`https://www.planalto.gov.br/ccivil_03/leis/l${num}cons.htm`);
+    }
+  }
+
+  // Códigos e normas principais por sigla/nome
+  const upper = text.toUpperCase();
+  if (/\bCF\b|CONSTITUI[ÇC][ÃA]O\s+FEDERAL|CRFB/.test(upper)) {
+    urls.push('https://www.planalto.gov.br/ccivil_03/constituicao/constituicaocompilado.htm');
+  }
+  if (/\bCLT\b|CONSOLIDA[ÇC][ÃA]O\s+DAS\s+LEIS\s+DO\s+TRABALHO/.test(upper)) {
+    urls.push('https://www.planalto.gov.br/ccivil_03/decreto-lei/del5452compilado.htm');
+  }
+  if (/\bCPC\b|C[ÓO]DIGO\s+DE\s+PROCESSO\s+CIVIL/.test(upper)) {
+    urls.push('https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2015/lei/l13105.htm');
+  }
+  if (/\bC[ÓO]DIGO\s+CIVIL\b|\bCC\/2002\b/.test(upper)) {
+    urls.push('https://www.planalto.gov.br/ccivil_03/leis/2002/l10406compilada.htm');
+  }
+  if (/\bC[ÓO]DIGO\s+PENAL\b/.test(upper)) {
+    urls.push('https://www.planalto.gov.br/ccivil_03/decreto-lei/del2848compilado.htm');
+  }
+  if (/\bCPP\b|C[ÓO]DIGO\s+DE\s+PROCESSO\s+PENAL/.test(upper)) {
+    urls.push('https://www.planalto.gov.br/ccivil_03/decreto-lei/del3689compilado.htm');
+  }
+  if (/\bCTN\b|C[ÓO]DIGO\s+TRIBUT[ÁA]RIO\s+NACIONAL/.test(upper)) {
+    urls.push('https://www.planalto.gov.br/ccivil_03/leis/l5172compilado.htm');
+  }
+  if (/\bCDC\b|DEFESA\s+DO\s+CONSUMIDOR/.test(upper)) {
+    urls.push('https://www.planalto.gov.br/ccivil_03/leis/l8078compilado.htm');
+  }
+
+  return Array.from(new Set(urls));
+}
+
+async function fetchPlanaltoDirectText(artClean: string, lawClean: string): Promise<{ url: string; text: string } | null> {
+  const candidates = buildPlanaltoCandidateUrls(artClean, lawClean);
+  if (candidates.length === 0) return null;
+
+  const artNumMatch = artClean.match(/\bart(?:igo)?\.?\s*(\d+(?:-[A-Z])?)/i);
+  const artNum = artNumMatch ? artNumMatch[1] : null;
+
+  for (const url of candidates.slice(0, 4)) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6500);
+      const res = await fetch(url, {
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+          Accept: 'text/html,application/xhtml+xml',
+        },
+        redirect: 'follow',
+      });
+      clearTimeout(timer);
+      if (!res.ok) continue;
+
+      const buf = await res.arrayBuffer();
+      if (buf.byteLength < 400) continue;
+
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      let html = '';
+      if (ct.includes('utf-8') || ct.includes('utf8')) {
+        html = new TextDecoder('utf-8').decode(buf);
+      } else {
+        const probe = new TextDecoder('windows-1252').decode(buf.slice(0, 2048)).toLowerCase();
+        html = probe.includes('utf-8')
+          ? new TextDecoder('utf-8').decode(buf)
+          : new TextDecoder('windows-1252').decode(buf);
+      }
+
+      if (/p[áa]gina\s+n[ãa]o\s+encontrada|404\s+not\s+found/i.test(html.slice(0, 2500))) {
+        continue;
+      }
+
+      // Remove blocos revogados (<strike>/<s>/<del>) e scripts/styles
+      const cleaned = decodeHtmlEntities(
+        html
+          .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+          .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+          .replace(/<(?:strike|s|del)\b[\s\S]*?<\/(?:strike|s|del)>/gi, ' ')
+          .replace(/<(?:br|\/p|\/div|\/tr|\/li|\/h[1-6])[^>]*>/gi, '\n')
+          .replace(/<[^>]+>/g, ' ')
+      )
+        .replace(/[ \t\r]+/g, ' ')
+        .replace(/\n\s*\n+/g, '\n')
+        .trim();
+
+      if (cleaned.length < 200) continue;
+
+      if (artNum) {
+        const artRegex = new RegExp(`(?:^|\\n)\\s*Art\\.?\\s*${artNum.replace('-', '\\-')}(?:[º°]|\\.|\\s)`, 'i');
+        const m = artRegex.exec(cleaned);
+        if (m && m.index >= 0) {
+          const start = Math.max(0, m.index - 200);
+          return { url, text: cleaned.slice(start, start + 5500) };
+        }
+      }
+
+      // Para consulta da lei inteira (ou quando artigo não foi achado por regex), começa no cabeçalho/Art. 1º
+      const bodyStartMatch = cleaned.match(/(?:LEI\s+N[º°]|DECRETO|CONSTITUI[ÇC][ÃA]O|Art\.?\s*1[º°])/i);
+      const start = bodyStartMatch?.index ? Math.max(0, bodyStartMatch.index - 80) : 0;
+      return { url, text: cleaned.slice(start, start + 9500) };
+    } catch {
+      // tenta próxima URL candidata
+    }
+  }
+  return null;
+}
+
 async function searchDeepSeekWeb(query: string, needContent = false, resultCount = 5): Promise<string | null> {
   const dsKey = process.env.DEEPSEEK_API_KEY?.trim();
   if (!dsKey || !query.trim()) return null;
@@ -906,8 +1122,20 @@ Retorne SOMENTE JSON válido:
         const merged = [hitGeneral, hitOfficial].filter(Boolean).join('\n\n');
         webHits = merged || null;
       } else {
-        const q = `${artClean} ${lawClean || 'Constituição Federal CLT'} site:planalto.gov.br OR texto oficial`.trim();
-        webHits = await searchDeepSeekWeb(q, true, 4);
+        const directPlanalto = await fetchPlanaltoDirectText(artClean, lawClean);
+        if (directPlanalto) {
+          webHits = `[FONTE OFICIAL DIRETA DO PLANALTO — ${directPlanalto.url}]\n${directPlanalto.text}`;
+        } else {
+          const exactTarget = lawClean && !artClean.toLowerCase().includes(lawClean.toLowerCase())
+            ? `"${artClean}" "${lawClean}"`
+            : `"${artClean}"`;
+          const [hitPlanalto, hitGeneral] = await Promise.all([
+            searchDeepSeekWeb(`${exactTarget} site:planalto.gov.br`, true, 4),
+            searchDeepSeekWeb(`${exactTarget} texto oficial vigente`, true, 3),
+          ]);
+          const merged = [hitPlanalto, hitGeneral].filter(Boolean).join('\n\n');
+          webHits = merged || null;
+        }
       }
 
       const courtGuard = isSumulaOrOj
@@ -921,7 +1149,7 @@ Retorne SOMENTE JSON válido:
       const prompt = `Você é um assistente jurídico brasileiro especialista em concursos (TRT/FCC). Extraia/forneça o TEXTO OFICIAL LITERAL E COMPLETO do "${artClean}"${
         lawClean ? ` da norma "${lawClean}"` : ''
       } (incluindo caput, parágrafos, incisos e alíneas, formatando cada elemento em sua própria linha para leitura em Lei Seca).${courtGuard}
-${ctxClean ? `\nCONTEXTO ONDE FOI CITADO:\n${ctxClean}\n` : ''}${webHits ? `\nFONTES DA WEB (Oficiais/Verificadas):\n${webHits.slice(0, 7500)}\n` : ''}
+${ctxClean ? `\nCONTEXTO ONDE FOI CITADO:\n${ctxClean}\n` : ''}${webHits ? `\nFONTES DA WEB (Oficiais/Verificadas):\n${webHits.slice(0, 9800)}\n` : ''}
 Retorne SOMENTE JSON válido neste formato:
 {
   "lawName": "${lawClean || (detectedCourt ? `Súmulas ${detectedCourt}` : 'Norma identificada')}",

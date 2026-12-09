@@ -1567,8 +1567,22 @@ export default function ProgressoEditalPage() {
             <div
               key={sub.id}
               data-subject-card-id={sub.id}
-              draggable={!editalSearch.trim() && !selectMode && !editingTopicId && editingSubjectId !== sub.id}
-              onDragStart={() => setDraggedSubId(sub.id)}
+              draggable={
+                !editalSearch.trim() &&
+                !selectMode &&
+                !editingTopicId &&
+                !addingTopicForSub &&
+                !addingSubForTopicId &&
+                editingSubjectId !== sub.id
+              }
+              onDragStart={(e) => {
+                const target = e.target as HTMLElement | null;
+                if (target?.closest('input, textarea, select, form, [contenteditable="true"]')) {
+                  e.preventDefault();
+                  return;
+                }
+                setDraggedSubId(sub.id);
+              }}
               onDragOver={(e) => {
                 if (!draggedSubId || draggedSubId === sub.id) return;
                 e.preventDefault();
@@ -1986,8 +2000,13 @@ export default function ProgressoEditalPage() {
                           rows={parsedNewTopics.length > 1 ? Math.min(6, parsedNewTopics.length + 1) : 1}
                           value={newTopicText}
                           onChange={(e) => setNewTopicText(e.target.value)}
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onDragStart={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                          }}
                           placeholder="Digite um tópico, cole uma lista do edital ou use > para subtópicos (ex: > Justas causas)..."
-                          className="flex-1 rounded-xl bg-[var(--bg-card)] border border-slate-300 dark:border-slate-600 px-3.5 py-2 text-xs resize-y"
+                          className="flex-1 rounded-xl bg-[var(--bg-card)] border border-slate-300 dark:border-slate-600 px-3.5 py-2 text-xs resize-y select-text"
                         />
                         <button
                           type="submit"
@@ -2065,11 +2084,6 @@ export default function ProgressoEditalPage() {
                       <div
                         key={topic.id}
                         id={`topic-row-${topic.id}`}
-                        draggable={!selectMode && editingTopicId !== topic.id}
-                        onDragStart={(e) => {
-                          e.stopPropagation();
-                          setDraggedTopic({ id: topic.id, subjectId: sub.id });
-                        }}
                         onDragOver={(e) => {
                           if (draggedTopic && draggedTopic.subjectId === sub.id && draggedTopic.id !== topic.id) {
                             e.preventDefault();
@@ -2116,6 +2130,16 @@ export default function ProgressoEditalPage() {
                           <span className="absolute -left-3.5 top-5 w-2.5 h-2.5 border-l-2 border-b-2 border-teal-500/50 rounded-bl-sm" />
                         )}
                       <div
+                        draggable={!selectMode && editingTopicId !== topic.id && addingSubForTopicId !== topic.id}
+                        onDragStart={(e) => {
+                          const target = e.target as HTMLElement | null;
+                          if (target?.closest('input, textarea, select, form, [contenteditable="true"]')) {
+                            e.preventDefault();
+                            return;
+                          }
+                          e.stopPropagation();
+                          setDraggedTopic({ id: topic.id, subjectId: sub.id });
+                        }}
                         className={`rounded-2xl ${isSub ? 'p-3 sm:p-3.5' : 'p-4'} flex flex-col sm:flex-row sm:items-center justify-between gap-3 border transition-all`}
                         style={{
                           backgroundColor: sc.bg,
@@ -2541,8 +2565,13 @@ export default function ProgressoEditalPage() {
                             autoFocus
                             value={newSubtopicTitle}
                             onChange={(e) => setNewSubtopicTitle(e.target.value)}
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onDragStart={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                            }}
                             placeholder={`Novo subtópico de "${topic.title.slice(0, 35)}"...`}
-                            className="flex-1 rounded-xl bg-[var(--bg-card)] border border-slate-300 dark:border-slate-600 px-3 py-1.5 text-xs"
+                            className="flex-1 rounded-xl bg-[var(--bg-card)] border border-slate-300 dark:border-slate-600 px-3 py-1.5 text-xs select-text"
                           />
                           <button
                             type="submit"
