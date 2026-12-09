@@ -98,6 +98,7 @@ export default function CicloPage() {
   const [saving, setSaving] = useState(false);
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
+  const [showStopChoiceModal, setShowStopChoiceModal] = useState(false);
   const [selectSubjectsMode, setSelectSubjectsMode] = useState(false);
   const [selectedSubIds, setSelectedSubIds] = useState<string[]>([]);
   const { notify } = useGlobal();
@@ -143,7 +144,25 @@ export default function CicloPage() {
     } catch {
       // ignore
     }
-    notify(`Ciclo #${nextNum} iniciado! Suas horas anteriores continuam salvas nas estatísticas.`, 'success');
+    const prevReset = cycleResetAt;
+    const prevNum = cycleNumber;
+    notify(
+      `Ciclo #${nextNum} iniciado! Suas horas anteriores continuam salvas nas estatísticas.`,
+      'success',
+      () => {
+        setCycleResetAt(prevReset);
+        setCycleNumber(prevNum);
+        try {
+          if (prevReset) {
+            localStorage.setItem(cycleResetKey, JSON.stringify({ resetAt: prevReset, cycleNumber: prevNum }));
+          } else {
+            localStorage.removeItem(cycleResetKey);
+          }
+        } catch {
+          // ignore
+        }
+      }
+    );
   }
 
   const totalCycleMinutes = subjects.reduce(
@@ -189,10 +208,14 @@ export default function CicloPage() {
     const nextH = Math.floor(total / 60);
     const nextM = total % 60;
     updateSubject(subjectId, { cycle_hours: nextH, cycle_minutes: nextM });
+    notify('Carga horária da matéria atualizada.', 'success', () => {
+      updateSubject(subjectId, { cycle_hours: currentH, cycle_minutes: currentM });
+    });
   }
 
   const reviewModeKey = `sf_stopwatch_review_mode_${profile?.id || 'default'}`;
   const revTodayISO = todayISO();
+
   const pendingDueReviews = reviews.filter((r) => !r.completed && r.due_date <= revTodayISO);
   const [activeReviewMode, setActiveReviewMode] = useState<{
     isGeneral?: boolean;
@@ -201,6 +224,30 @@ export default function CicloPage() {
     topicId?: string | null;
     label?: string;
   } | null>(null);
+
+  useEffect(() => {
+    const triggerSaveModal = () => {
+      if (!stopwatch.subjectId) return;
+      if (activeReviewMode && stopwatch.subjectId === activeReviewMode.subjectId) {
+        openReviewRegisterModal(true);
+      } else {
+        openRegisterModal(stopwatch.subjectId, true);
+      }
+    };
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('saveStopwatch') === '1' && stopwatch.subjectId) {
+        triggerSaveModal();
+        params.delete('saveStopwatch');
+        const nextUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}`;
+        window.history.replaceState({}, '', nextUrl);
+      }
+    }
+    const onOpenSave = () => triggerSaveModal();
+    window.addEventListener('studyflow:open-save-stopwatch', onOpenSave);
+    return () => window.removeEventListener('studyflow:open-save-stopwatch', onOpenSave);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stopwatch.subjectId, activeReviewMode]);
 
   // Modal dedicado de Registrar Revisão (lista de matérias com Qtd/Acertos + tópicos recolhidos por padrão)
   const [showReviewModal, setShowReviewModal] = useState(false);
@@ -754,18 +801,9 @@ export default function CicloPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      if (
-                        stopwatch.elapsedSeconds > 15 &&
-                        !window.confirm('Parar e descartar esta sessão sem salvar?')
-                      ) {
-                        return;
-                      }
-                      clearReviewModeFlag();
-                      resetStopwatch();
-                    }}
+                    onClick={() => setShowStopChoiceModal(true)}
                     className="px-4 py-3.5 rounded-2xl bg-rose-500/15 hover:bg-rose-600 text-rose-600 hover:text-white text-sm font-bold inline-flex items-center gap-1.5 transition"
-                    title="Parar e descartar sessão (caso tenha desistido)"
+                    title="Encerrar sessão (salvar ou descartar)"
                   >
                     <Square className="w-4 h-4 fill-current" />
                     Parar
@@ -1938,6 +1976,57 @@ export default function CicloPage() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+      {showStopChoiceModal && stopwatch.subjectId && (
+        <div
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowStopChoiceModal(false)}
+        >
+          <div
+            className="card-surface w-full max-w-md rounded-3xl p-6 space-y-4 shadow-2xl animate-pop-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="text-lg font-bold">Encerrar cronômetro?</h2>
+            <p className="text-sm text-muted-theme leading-relaxed">
+              Você tem <strong>{formatDurationHMS(stopwatch.elapsedSeconds)}</strong> registrados. Deseja salvar este estudo ou descartar a sessão?
+            </p>
+            <div className="space-y-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowStopChoiceModal(false);
+                  if (activeReviewMode && stopwatch.subjectId === activeReviewMode.subjectId) {
+                    openReviewRegisterModal(true);
+                  } else {
+                    openRegisterModal(stopwatch.subjectId!, true);
+                  }
+                }}
+                className="w-full py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold text-left transition"
+              >
+                💾 Salvar estudo
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  clearReviewModeFlag();
+                  resetStopwatch();
+                  setShowStopChoiceModal(false);
+                  notify('Sessão descartada e cronômetro zerado.', 'info');
+                }}
+                className="w-full py-3 px-4 rounded-2xl bg-rose-500/15 hover:bg-rose-600 text-rose-600 hover:text-white text-sm font-bold text-left transition"
+              >
+                🗑️ Descartar sessão sem salvar
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowStopChoiceModal(false)}
+                className="w-full py-2.5 px-4 rounded-2xl subtle-surface text-sm font-semibold"
+              >
+                Continuar estudando
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -2,7 +2,7 @@
 
 import { useAiProviderName } from '@/lib/useAiProvider';
 
-import React, { createContext, useCallback, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext, useRef, useState } from 'react';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
 import {
@@ -96,12 +96,15 @@ export function GlobalProvider({ children }: { children: React.ReactNode }) {
     currentLabel: '',
   });
 
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const notify = useCallback(
     (msg: string, tone: 'success' | 'info' | 'error' = 'success', onUndo?: () => void) => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       setToast({ msg, tone, onUndo });
-      setTimeout(() => {
-        setToast((prev) => (prev?.msg === msg ? null : prev));
-      }, onUndo ? 6000 : 3800);
+      toastTimerRef.current = setTimeout(() => {
+        setToast(null);
+        toastTimerRef.current = null;
+      }, onUndo ? 7500 : 4200);
     },
     []
   );
@@ -333,17 +336,30 @@ export function GlobalProvider({ children }: { children: React.ReactNode }) {
           <span>{toast.msg}</span>
           {toast.onUndo && (
             <button
+              type="button"
               onClick={() => {
+                if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
                 const fn = toast.onUndo;
                 setToast(null);
                 fn?.();
               }}
-              className="px-2.5 py-1 rounded-xl bg-white/20 hover:bg-white/30 text-white inline-flex items-center gap-1 shrink-0"
+              className="px-3 py-1 rounded-xl bg-white text-slate-900 hover:bg-white/90 font-extrabold inline-flex items-center gap-1 shrink-0 shadow-xs transition"
             >
-              <RotateCcw className="w-3 h-3" />
+              <RotateCcw className="w-3.5 h-3.5" />
               Desfazer
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+              setToast(null);
+            }}
+            aria-label="Fechar"
+            className="p-0.5 rounded-lg text-white/75 hover:text-white transition shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 

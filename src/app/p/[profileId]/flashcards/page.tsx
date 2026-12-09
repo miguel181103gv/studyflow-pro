@@ -1288,7 +1288,18 @@ export default function FlashcardsPage() {
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
+                            const deletedCard = { ...card };
                             deleteFlashcard(card.id);
+                            notify('Flashcard removido.', 'info', () => {
+                              void addFlashcards([
+                                {
+                                  subject_id: deletedCard.subject_id,
+                                  topic_id: deletedCard.topic_id || null,
+                                  front: deletedCard.front,
+                                  back: deletedCard.back,
+                                },
+                              ]);
+                            });
                           }}
                           aria-label="Excluir flashcard"
                           className="p-1 rounded-lg hover:bg-rose-500/15 text-muted-theme hover:text-rose-500 shrink-0"

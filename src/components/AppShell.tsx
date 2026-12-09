@@ -178,6 +178,7 @@ export function AppShell({
   const [collapsed, setCollapsed] = useState(false);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const [showSwitchGuard, setShowSwitchGuard] = useState(false);
+  const [showStopStopwatchModal, setShowStopStopwatchModal] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [isOnline, setIsOnline] = useState(true);
   const { notify } = useGlobal();
@@ -976,12 +977,19 @@ export function AppShell({
           <div className="flex items-center gap-2.5">
             {stopwatch.subjectId && (
               <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-teal-500/12 border border-teal-500/30 text-xs">
-                <span className="font-bold text-teal-800 dark:text-teal-300 hidden md:inline truncate max-w-[140px]">
-                  {activeSubject?.name}
-                </span>
-                <span className="font-mono text-sm font-extrabold">
-                  {formatDurationHMS(stopwatch.elapsedSeconds)}
-                </span>
+                <button
+                  type="button"
+                  onClick={() => router.push(`/p/${profileId}/ciclo`)}
+                  title="Clique para abrir o Ciclo de Estudos"
+                  className="flex items-center gap-2 hover:opacity-80 transition text-left cursor-pointer"
+                >
+                  <span className="font-bold text-teal-800 dark:text-teal-300 hidden md:inline truncate max-w-[140px]">
+                    {activeSubject?.name}
+                  </span>
+                  <span className="font-mono text-sm font-extrabold">
+                    {formatDurationHMS(stopwatch.elapsedSeconds)}
+                  </span>
+                </button>
                 <button
                   type="button"
                   onClick={() =>
@@ -1000,17 +1008,9 @@ export function AppShell({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    if (
-                      stopwatch.elapsedSeconds > 15 &&
-                      !window.confirm('Parar e descartar esta sessão sem salvar?')
-                    ) {
-                      return;
-                    }
-                    resetStopwatch();
-                  }}
+                  onClick={() => setShowStopStopwatchModal(true)}
                   className="p-1.5 rounded-full bg-rose-500/15 hover:bg-rose-600 text-rose-600 hover:text-white transition"
-                  title="Parar / desistir desta sessão"
+                  title="Encerrar sessão (salvar ou descartar)"
                 >
                   <Square className="w-3.5 h-3.5 fill-current" />
                 </button>
@@ -1155,6 +1155,59 @@ export function AppShell({
                   </button>
                 ))
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showStopStopwatchModal && stopwatch.subjectId && (
+        <div
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowStopStopwatchModal(false)}
+        >
+          <div
+            className="card-surface w-full max-w-md rounded-3xl p-6 space-y-4 shadow-2xl animate-pop-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="text-lg font-bold">Encerrar cronômetro?</h2>
+            <p className="text-sm text-muted-theme leading-relaxed">
+              Você tem <strong>{formatDurationHMS(stopwatch.elapsedSeconds)}</strong> registrados em{' '}
+              <strong>{activeSubject?.name || 'sua sessão atual'}</strong>. Deseja salvar este estudo ou descartar?
+            </p>
+            <div className="space-y-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (stopwatch.running) pauseStopwatch();
+                  setShowStopStopwatchModal(false);
+                  if (pathname === `/p/${profileId}/ciclo`) {
+                    window.dispatchEvent(new CustomEvent('studyflow:open-save-stopwatch'));
+                  } else {
+                    router.push(`/p/${profileId}/ciclo?saveStopwatch=1`);
+                  }
+                }}
+                className="w-full py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold text-left transition"
+              >
+                💾 Salvar estudo (abrir registro no Ciclo)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  resetStopwatch();
+                  setShowStopStopwatchModal(false);
+                  notify('Sessão descartada e cronômetro zerado.', 'info');
+                }}
+                className="w-full py-3 px-4 rounded-2xl bg-rose-500/15 hover:bg-rose-600 text-rose-600 hover:text-white text-sm font-bold text-left transition"
+              >
+                🗑️ Descartar sessão sem salvar
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowStopStopwatchModal(false)}
+                className="w-full py-2.5 px-4 rounded-2xl subtle-surface text-sm font-semibold"
+              >
+                Continuar estudando
+              </button>
             </div>
           </div>
         </div>

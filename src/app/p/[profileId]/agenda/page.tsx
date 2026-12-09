@@ -107,6 +107,7 @@ interface StudyPlan {
   ignoredSyncedBlockIds?: string[];
   extraSlotsByDate?: Record<string, number>;
   skippedSubjectsByDate?: Record<string, string[]>;
+  pinnedSubjectsByDate?: Record<string, string[]>;
   movedOverrides: Record<string, string>;
 }
 
@@ -220,6 +221,7 @@ export default function AgendaPage() {
   const [moveToDate, setMoveToDate] = useState(today);
   const [moveKeepTogether, setMoveKeepTogether] = useState(false);
   const [inspectDayIso, setInspectDayIso] = useState<string | null>(null);
+  const [addSubjectDateIso, setAddSubjectDateIso] = useState<string | null>(null);
 
   // Store completo (começa VAZIO até o usuário montar cronograma / cadastrar aulas / provas)
   const [store, setStore] = useState<AgendaStore>({
@@ -643,10 +645,12 @@ export default function AgendaPage() {
       }
     };
 
+    const roundToHalfHour = (min: number) => Math.max(30, Math.round(min / 30) * 30);
+
     if (activePlan.followCycle) {
-      // Distribuição equilibrada seguindo a ordem e carga proporcional do Ciclo (evita blocos gigantes tipo 210 min + 30 min)
+      // Distribuição equilibrada seguindo a ordem e carga proporcional do Ciclo (tempos fechados em múltiplos de 30 min)
       const resetCyclePool = () =>
-        orderedSubjects.map((s) => Math.max(30, s.cycle_hours * 60 + s.cycle_minutes));
+        orderedSubjects.map((s) => roundToHalfHour(Math.max(30, s.cycle_hours * 60 + s.cycle_minutes)));
       let remainingPool = resetCyclePool();
       let cursorIdx = 0;
 
@@ -671,9 +675,10 @@ export default function AgendaPage() {
           slotDelta >= 0
             ? baseDayMin + slotDelta * extraSlotMin
             : Math.max(30, Math.round((baseDayMin / Math.max(1, baseSlots)) * targetSlots));
-        const slotCap = Math.max(30, Math.round(availableDayMin / targetSlots));
+        const slotCap = roundToHalfHour(Math.max(30, Math.round(availableDayMin / targetSlots)));
         const usedToday = new Set<number>();
         const skippedForDay = new Set(activePlan.skippedSubjectsByDate?.[iso] || []);
+        const pinnedQueue = [...(activePlan.pinnedSubjectsByDate?.[iso] || [])];
         let firstSkippedIdx = -1;
 
         for (let blockIdx = 0; blockIdx < targetSlots && availableDayMin >= 20; blockIdx++) {
@@ -681,18 +686,31 @@ export default function AgendaPage() {
             remainingPool = resetCyclePool();
           }
 
-          // Procura próxima matéria na ordem do ciclo que ainda tem tempo, não foi usada hoje e não foi removida deste dia
           let chosen = -1;
-          for (let step = 0; step < orderedSubjects.length; step++) {
-            const idx = (cursorIdx + step) % orderedSubjects.length;
-            if (remainingPool[idx] <= 0) continue;
-            if (skippedForDay.has(orderedSubjects[idx].id)) {
-              if (firstSkippedIdx === -1) firstSkippedIdx = idx;
-              continue;
+          let wasPinned = false;
+          // 1) Se o usuário escolheu matérias específicas para este dia (+ Mat.), prioriza na ordem escolhida
+          while (pinnedQueue.length > 0 && chosen === -1) {
+            const pinId = pinnedQueue.shift()!;
+            const pIdx = orderedSubjects.findIndex((s) => s.id === pinId);
+            if (pIdx !== -1) {
+              chosen = pIdx;
+              wasPinned = true;
             }
-            if (!usedToday.has(idx)) {
-              chosen = idx;
-              break;
+          }
+
+          // 2) Caso contrário, procura próxima matéria na ordem do ciclo que ainda tem tempo, não foi usada hoje e não foi removida deste dia
+          if (chosen === -1) {
+            for (let step = 0; step < orderedSubjects.length; step++) {
+              const idx = (cursorIdx + step) % orderedSubjects.length;
+              if (remainingPool[idx] <= 0) continue;
+              if (skippedForDay.has(orderedSubjects[idx].id)) {
+                if (firstSkippedIdx === -1) firstSkippedIdx = idx;
+                continue;
+              }
+              if (!usedToday.has(idx)) {
+                chosen = idx;
+                break;
+              }
             }
           }
           // Se todas não-removidas com saldo já foram usadas hoje, pega a próxima não-removida com saldo
@@ -709,16 +727,12 @@ export default function AgendaPage() {
 
           const sub = orderedSubjects[chosen];
           const remainingSlots = targetSlots - blockIdx;
-          const idealSlot = Math.max(25, Math.round(availableDayMin / remainingSlots));
-          const maxForThisBlock = Math.min(availableDayMin, Math.max(slotCap, idealSlot));
-          let sliceMin = Math.min(maxForThisBlock, remainingPool[chosen]);
-          // Evita sobrar um restinho minúsculo (< 20 min) na matéria
-          if (remainingPool[chosen] - sliceMin > 0 && remainingPool[chosen] - sliceMin < 20 && remainingPool[chosen] <= availableDayMin) {
-            sliceMin = remainingPool[chosen];
-          }
-          // Se o saldo final da matéria for bem menor que o bloco ideal, usa pelo menos 30 min quando houver tempo
-          if (sliceMin < 25 && availableDayMin >= 30) {
-            sliceMin = Math.min(availableDayMin, 30);
+          const idealSlot = roundToHalfHour(Math.max(30, Math.round(availableDayMin / remainingSlots)));
+          const maxForThisBlock = roundToHalfHour(Math.min(availableDayMin, Math.max(slotCap, idealSlot)));
+          const poolAvail = remainingPool[chosen] > 0 ? remainingPool[chosen] : extraSlotMin;
+          let sliceMin = roundToHalfHour(Math.min(maxForThisBlock, poolAvail));
+          if (remainingPool[chosen] > 0 && remainingPool[chosen] - sliceMin > 0 && remainingPool[chosen] - sliceMin < 25) {
+            sliceMin = roundToHalfHour(remainingPool[chosen]);
           }
 
           const id = `${activePlan.id}-${iso}-${blockIdx}`;
@@ -742,9 +756,14 @@ export default function AgendaPage() {
           });
 
           availableDayMin -= sliceMin;
-          remainingPool[chosen] = Math.max(0, remainingPool[chosen] - sliceMin);
+          if (remainingPool[chosen] > 0) {
+            remainingPool[chosen] = Math.max(0, remainingPool[chosen] - sliceMin);
+            if (remainingPool[chosen] < 20) remainingPool[chosen] = 0;
+          }
           usedToday.add(chosen);
-          cursorIdx = (chosen + 1) % orderedSubjects.length;
+          if (!wasPinned) {
+            cursorIdx = (chosen + 1) % orderedSubjects.length;
+          }
         }
         if (firstSkippedIdx !== -1 && remainingPool[firstSkippedIdx] > 0) {
           cursorIdx = firstSkippedIdx;
@@ -772,18 +791,24 @@ export default function AgendaPage() {
           : 0;
       const blocksToday = Math.max(0, baseBlocksToday + slotDelta);
       if (blocksToday <= 0) continue;
-      const perBlockMinutes =
+      const perBlockMinutes = roundToHalfHour(
         hours > 0 && fixedPerDay > 0
-          ? Math.max(20, Math.round(baseNetMin / Math.max(1, baseBlocksToday)))
-          : extraSlotMin;
+          ? Math.max(30, Math.round(baseNetMin / Math.max(1, baseBlocksToday)))
+          : extraSlotMin
+      );
 
       const skippedForDay = new Set(activePlan.skippedSubjectsByDate?.[iso] || []);
+      const pinnedQueueFixed = [...(activePlan.pinnedSubjectsByDate?.[iso] || [])];
       for (let b = 0; b < blocksToday; b++) {
         let sub: (typeof orderedSubjects)[number] | null = null;
-        const defIdx = deferredQueue.findIndex((s) => !skippedForDay.has(s.id));
-        if (defIdx !== -1) {
+        while (pinnedQueueFixed.length > 0 && !sub) {
+          const pid = pinnedQueueFixed.shift()!;
+          sub = orderedSubjects.find((s) => s.id === pid) || null;
+        }
+        const defIdx = !sub ? deferredQueue.findIndex((s) => !skippedForDay.has(s.id)) : -1;
+        if (!sub && defIdx !== -1) {
           sub = deferredQueue.splice(defIdx, 1)[0];
-        } else {
+        } else if (!sub) {
           for (let tries = 0; tries < orderedSubjects.length; tries++) {
             const cand = orderedSubjects[subjectIdx % orderedSubjects.length];
             subjectIdx++;
@@ -1033,6 +1058,7 @@ export default function AgendaPage() {
           : Math.max(1, Math.round(baseDayMin / (activePlan.blockMinutes || 90)))
         : 0;
 
+    const snapshot: StudyPlan = JSON.parse(JSON.stringify(activePlan));
     updateActivePlan((p) => {
       const prevMap = p.extraSlotsByDate || {};
       const nextVal = Math.max(-baseSlots, (prevMap[iso] || 0) + delta);
@@ -1061,13 +1087,55 @@ export default function AgendaPage() {
       delta > 0
         ? `Próxima matéria adicionada em ${formatDateBR(iso).slice(0, 5)} e restante da agenda reorganizado!`
         : `1 matéria removida de ${formatDateBR(iso).slice(0, 5)} e conteúdo reorganizado nos próximos dias!`,
-      'success'
+      'success',
+      () => updateActivePlan(() => snapshot)
+    );
+  }
+
+  function addSpecificSubjectToDay(iso: string, subjectId: string, subjectName: string) {
+    if (!activePlan) return;
+    const snapshot: StudyPlan = JSON.parse(JSON.stringify(activePlan));
+    updateActivePlan((p) => {
+      const prevSlots = p.extraSlotsByDate || {};
+      const nextSlotVal = (prevSlots[iso] || 0) + 1;
+      const nextSlots = { ...prevSlots };
+      if (nextSlotVal === 0) {
+        delete nextSlots[iso];
+      } else {
+        nextSlots[iso] = nextSlotVal;
+      }
+      const prevPinned = p.pinnedSubjectsByDate?.[iso] || [];
+      const nextPinned = {
+        ...(p.pinnedSubjectsByDate || {}),
+        [iso]: [...prevPinned, subjectId],
+      };
+      const nextSkipped = { ...(p.skippedSubjectsByDate || {}) };
+      if (nextSkipped[iso]?.includes(subjectId)) {
+        const filtered = nextSkipped[iso].filter((id) => id !== subjectId);
+        if (filtered.length === 0) delete nextSkipped[iso];
+        else nextSkipped[iso] = filtered;
+      }
+      const nextSubjectIds = p.subjectIds.includes(subjectId) ? p.subjectIds : [...p.subjectIds, subjectId];
+      return {
+        ...p,
+        subjectIds: nextSubjectIds,
+        extraSlotsByDate: nextSlots,
+        pinnedSubjectsByDate: nextPinned,
+        skippedSubjectsByDate: nextSkipped,
+      };
+    });
+    setAddSubjectDateIso(null);
+    notify(
+      `"${subjectName}" adicionada em ${formatDateBR(iso).slice(0, 5)}!`,
+      'success',
+      () => updateActivePlan(() => snapshot)
     );
   }
 
   function removeBlockFromDay(block: ScheduledBlock) {
     if (!activePlan || block.id.startsWith('extra-log-')) return;
     const iso = block.date;
+    const snapshot: StudyPlan = JSON.parse(JSON.stringify(activePlan));
     // Se o bloco foi trazido para este dia via Mover, remove o override primeiro
     if (activePlan.movedOverrides?.[block.id]) {
       updateActivePlan((p) => {
@@ -1075,7 +1143,11 @@ export default function AgendaPage() {
         delete nextOv[block.id];
         return { ...p, movedOverrides: nextOv };
       });
-      notify(`"${block.name}" devolvida para a programação original.`, 'success');
+      notify(
+        `"${block.name}" devolvida para a programação original.`,
+        'success',
+        () => updateActivePlan(() => snapshot)
+      );
       return;
     }
 
@@ -1100,13 +1172,25 @@ export default function AgendaPage() {
       } else {
         nextMap[iso] = nextVal;
       }
+      const nextPinned = { ...(p.pinnedSubjectsByDate || {}) };
+      const pinnedArr = nextPinned[iso] || [];
+      const pIdx = pinnedArr.indexOf(block.subjectId);
+      const wasPinnedHere = pIdx !== -1;
+      if (wasPinnedHere) {
+        const updatedPin = [...pinnedArr];
+        updatedPin.splice(pIdx, 1);
+        if (updatedPin.length === 0) delete nextPinned[iso];
+        else nextPinned[iso] = updatedPin;
+      }
       const prevSkipped = p.skippedSubjectsByDate?.[iso] || [];
-      const nextSkippedList = prevSkipped.includes(block.subjectId)
-        ? prevSkipped
-        : [...prevSkipped, block.subjectId];
+      const nextSkippedList =
+        wasPinnedHere || prevSkipped.includes(block.subjectId)
+          ? prevSkipped
+          : [...prevSkipped, block.subjectId];
       return {
         ...p,
         extraSlotsByDate: nextMap,
+        pinnedSubjectsByDate: nextPinned,
         skippedSubjectsByDate: {
           ...(p.skippedSubjectsByDate || {}),
           [iso]: nextSkippedList,
@@ -1115,12 +1199,14 @@ export default function AgendaPage() {
     });
     notify(
       `"${block.name}" removida de ${formatDateBR(iso).slice(0, 5)} e reorganizada nos próximos dias!`,
-      'success'
+      'success',
+      () => updateActivePlan(() => snapshot)
     );
   }
 
   function toggleBlockDone(blockId: string, currentlyDone?: boolean) {
     if (!activePlan) return;
+    const snapshot: StudyPlan = JSON.parse(JSON.stringify(activePlan));
     updateActivePlan((p) => {
       const isManualDone = p.completedBlockIds.includes(blockId);
       const shouldUndo = currentlyDone !== undefined ? currentlyDone : isManualDone;
@@ -1140,6 +1226,7 @@ export default function AgendaPage() {
         ignoredSyncedBlockIds: prevIgnored.filter((id) => id !== blockId),
       };
     });
+    notify('Status do bloco atualizado na agenda.', 'success', () => updateActivePlan(() => snapshot));
   }
 
   function reorderDayBlock(iso: string, fromId: string, toId: string) {
@@ -1151,10 +1238,12 @@ export default function AgendaPage() {
     const nextIds = [...dayIds];
     const [moved] = nextIds.splice(fromIdx, 1);
     nextIds.splice(toIdx, 0, moved);
+    const snapshot: StudyPlan = JSON.parse(JSON.stringify(activePlan));
     updateActivePlan((p) => ({
       ...p,
       blockOrderByDay: { ...(p.blockOrderByDay || {}), [iso]: nextIds },
     }));
+    notify('Ordem das matérias do dia atualizada.', 'success', () => updateActivePlan(() => snapshot));
   }
 
   function shiftDayBlock(iso: string, blockId: string, dir: -1 | 1) {
@@ -1174,6 +1263,7 @@ export default function AgendaPage() {
 
   function moveBlockToDate(block: ScheduledBlock, targetDate: string, keepTogether = false) {
     if (!activePlan || !targetDate) return;
+    const snapshot: StudyPlan = JSON.parse(JSON.stringify(activePlan));
     const nextOverrides: Record<string, string> = {
       ...(activePlan.movedOverrides || {}),
       [block.id]: targetDate,
@@ -1184,7 +1274,8 @@ export default function AgendaPage() {
       setMoveTargetBlock(null);
       notify(
         `${block.name} movida para ${formatDateBR(targetDate)} (mantendo os outros blocos do dia).`,
-        'success'
+        'success',
+        () => updateActivePlan(() => snapshot)
       );
       return;
     }
@@ -2122,8 +2213,8 @@ export default function AgendaPage() {
                           <div className="flex items-center gap-1">
                             <button
                               type="button"
-                              onClick={() => adjustDayExtraSlot(iso, 1)}
-                              title="Adicionar próxima matéria neste dia e reorganizar o resto"
+                              onClick={() => setAddSubjectDateIso(iso)}
+                              title="Escolher qual matéria adicionar neste dia"
                               className="px-1.5 h-5 rounded-md bg-teal-600/12 text-teal-700 dark:text-teal-300 hover:bg-teal-600 hover:text-white text-[10px] font-extrabold inline-flex items-center transition"
                             >
                               + Mat.
@@ -2982,6 +3073,70 @@ export default function AgendaPage() {
           </div>
         );
       })()}
+
+      {/* Modal: Escolher qual matéria adicionar em um dia */}
+      {addSubjectDateIso && activePlan && (
+        <div
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setAddSubjectDateIso(null)}
+        >
+          <div
+            className="card-surface w-full max-w-md rounded-3xl p-5 space-y-4 shadow-2xl animate-pop-in max-h-[85vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold">
+                  Adicionar matéria em {formatDateBR(addSubjectDateIso).slice(0, 5)}
+                </h3>
+                <p className="text-xs text-muted-theme">
+                  Escolha qual matéria colocar neste dia (o restante da agenda reorganiza automaticamente).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAddSubjectDateIso(null)}
+                className="p-1.5 rounded-xl subtle-surface"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const targetIso = addSubjectDateIso;
+                setAddSubjectDateIso(null);
+                adjustDayExtraSlot(targetIso, 1);
+              }}
+              className="w-full px-4 py-3 rounded-2xl bg-teal-600/12 hover:bg-teal-600 text-teal-800 dark:text-teal-200 hover:text-white border border-teal-500/30 text-xs font-bold text-left transition flex items-center justify-between"
+            >
+              <span>⚡ Próxima matéria do ciclo automaticamente</span>
+              <span className="text-[10px] opacity-80">Automático</span>
+            </button>
+
+            <div className="space-y-1.5 overflow-y-auto pr-1 flex-1">
+              {subjects.map((sub) => (
+                <button
+                  key={sub.id}
+                  type="button"
+                  onClick={() => addSpecificSubjectToDay(addSubjectDateIso, sub.id, sub.name)}
+                  className="w-full px-3.5 py-2.5 rounded-xl subtle-surface hover:bg-teal-600/10 border border-theme hover:border-teal-500/40 text-xs font-semibold text-left flex items-center gap-2.5 transition"
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: sub.color }}
+                  />
+                  <span className="truncate flex-1">{sub.name}</span>
+                  <span className="text-[10px] text-teal-600 dark:text-teal-400 font-bold shrink-0">
+                    + Adicionar
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ============================================================
           WIZARD 4 ETAPAS: MONTAR NOVO CRONOGRAMA
