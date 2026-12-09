@@ -31,8 +31,8 @@ export interface BackupSummary {
 export interface BackupLocalData {
   agendaPrefs?: unknown;
   agendaPlans?: unknown;
-  topicNotes?: Record<string, string>;
-  topicDifficulty?: Record<string, string>;
+  topicNotes?: Record<string, unknown>;
+  topicDifficulty?: Record<string, unknown>;
   questionBank?: unknown;
   dictionary?: unknown;
   leiSeca?: unknown;
@@ -144,8 +144,8 @@ export function collectProfileLocalData(profileId: string): BackupLocalData {
   return {
     agendaPrefs: readLocalJson(`sf_agenda_prefs_${profileId}`),
     agendaPlans: readLocalJson(`sf_agenda_plans_v2_${profileId}`),
-    topicNotes: readLocalJson<Record<string, string>>(`sf_topic_notes_${profileId}`),
-    topicDifficulty: readLocalJson<Record<string, string>>(`sf_topic_difficulty_${profileId}`),
+    topicNotes: readLocalJson<Record<string, unknown>>(`sf_topic_notes_${profileId}`),
+    topicDifficulty: readLocalJson<Record<string, unknown>>(`sf_topic_difficulty_${profileId}`),
     questionBank: readLocalJson(`sf_question_bank_${profileId}`),
     dictionary: readLocalJson(`sf_dictionary_${profileId}`),
     leiSeca: readLocalJson(`sf_lei_seca_${profileId}`),
@@ -165,7 +165,23 @@ export function computeBackupSummary(payload: {
   localData?: BackupLocalData;
 }): BackupSummary {
   const notesCount = payload.localData?.topicNotes
-    ? Object.values(payload.localData.topicNotes).filter((v) => typeof v === 'string' && v.trim().length > 0).length
+    ? Object.values(payload.localData.topicNotes).filter((v) => {
+        if (typeof v === 'string') return v.trim().length > 0;
+        if (v && typeof v === 'object') {
+          const rec = v as { raw?: string; formatted?: string; items?: Array<{ raw?: string; formatted?: string }> };
+          if (typeof rec.raw === 'string' && rec.raw.trim().length > 0) return true;
+          if (typeof rec.formatted === 'string' && rec.formatted.trim().length > 0) return true;
+          if (Array.isArray(rec.items)) {
+            return rec.items.some(
+              (it) =>
+                (typeof it?.raw === 'string' && it.raw.trim().length > 0) ||
+                (typeof it?.formatted === 'string' && it.formatted.trim().length > 0)
+            );
+          }
+          return Object.keys(rec).length > 0;
+        }
+        return false;
+      }).length
     : 0;
   const questionsCount = Array.isArray(payload.localData?.questionBank)
     ? payload.localData!.questionBank.length
@@ -949,21 +965,50 @@ export async function restoreBackupPayload(params: {
     if (local.agendaPlans !== undefined && local.agendaPlans !== null) {
       localStorage.setItem(`sf_agenda_plans_v2_${currentProfile.id}`, JSON.stringify(local.agendaPlans));
     }
+    let restoredNotesMap: Record<string, unknown> | null = null;
+    let restoredDiffMap: Record<string, unknown> | null = null;
     if (local.topicNotes && typeof local.topicNotes === 'object') {
-      const remapped: Record<string, string> = {};
-      for (const [oldTid, text] of Object.entries(local.topicNotes)) {
+      const remapped: Record<string, unknown> = {};
+      for (const [oldTid, val] of Object.entries(local.topicNotes)) {
         const newTid = preserveIds ? oldTid : topicMap.get(oldTid);
-        if (newTid && typeof text === 'string') remapped[newTid] = text;
+        if (newTid && val !== null && val !== undefined) {
+          remapped[newTid] = val;
+        }
       }
+      restoredNotesMap = remapped;
       localStorage.setItem(`sf_topic_notes_${currentProfile.id}`, JSON.stringify(remapped));
     }
     if (local.topicDifficulty && typeof local.topicDifficulty === 'object') {
-      const remapped: Record<string, string> = {};
+      const remapped: Record<string, unknown> = {};
       for (const [oldTid, diff] of Object.entries(local.topicDifficulty)) {
         const newTid = preserveIds ? oldTid : topicMap.get(oldTid);
-        if (newTid && typeof diff === 'string') remapped[newTid] = diff;
+        if (newTid && diff !== null && diff !== undefined) {
+          remapped[newTid] = diff;
+        }
       }
+      restoredDiffMap = remapped;
       localStorage.setItem(`sf_topic_difficulty_${currentProfile.id}`, JSON.stringify(remapped));
+    }
+    // Sincroniza os textos restaurados diretamente na nuvem (__SYNC_NOTES__) para não depender de debounce antes de reload
+    if (
+      (restoredNotesMap && Object.keys(restoredNotesMap).length > 0) ||
+      (restoredDiffMap && Object.keys(restoredDiffMap).length > 0)
+    ) {
+      const hasNotesSyncInReports = reportRows.some((r) => r.period_type === '__SYNC_NOTES__');
+      if (!hasNotesSyncInReports) {
+        await supabase.from('ai_reports').insert({
+          user_id: userId,
+          profile_id: currentProfile.id,
+          period_type: '__SYNC_NOTES__',
+          period_label: 'Sincronização Textos',
+          content_markdown: JSON.stringify({
+            notes: restoredNotesMap || {},
+            difficulty: restoredDiffMap || {},
+            updatedAt: Date.now(),
+          }),
+          metrics_snapshot: {},
+        });
+      }
     }
     if (local.questionBank !== undefined && local.questionBank !== null) {
       localStorage.setItem(`sf_question_bank_${currentProfile.id}`, JSON.stringify(local.questionBank));
