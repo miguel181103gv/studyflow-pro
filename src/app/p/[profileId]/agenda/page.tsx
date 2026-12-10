@@ -648,11 +648,10 @@ export default function AgendaPage() {
     const roundToHalfHour = (min: number) => Math.max(30, Math.round(min / 30) * 30);
 
     if (activePlan.followCycle) {
-      // Distribuição equilibrada seguindo a ordem e carga proporcional do Ciclo (tempos fechados em múltiplos de 30 min)
-      const resetCyclePool = () =>
-        orderedSubjects.map((s) => roundToHalfHour(Math.max(30, s.cycle_hours * 60 + s.cycle_minutes)));
-      let remainingPool = resetCyclePool();
+      // Rotação limpa por matéria (sem pesar por horas/minutos — evita repetir a mesma matéria 2 dias seguidos)
       let cursorIdx = 0;
+      const deferredQueue: typeof orderedSubjects = [];
+      let prevDaySubjectIds = new Set<string>();
 
       for (let dayOffset = 0; dayOffset < 42; dayOffset++) {
         const iso = addDaysISO(genStart, dayOffset);
@@ -670,70 +669,66 @@ export default function AgendaPage() {
         const targetSlots = Math.max(0, baseSlots + slotDelta);
         if (targetSlots <= 0) continue;
 
-        const extraSlotMin = Math.max(45, activePlan.blockMinutes || 90);
-        let availableDayMin =
-          slotDelta >= 0
-            ? baseDayMin + slotDelta * extraSlotMin
-            : Math.max(30, Math.round((baseDayMin / Math.max(1, baseSlots)) * targetSlots));
-        const slotCap = roundToHalfHour(Math.max(30, Math.round(availableDayMin / targetSlots)));
-        const usedToday = new Set<number>();
+        const defaultMin = roundToHalfHour(activePlan.blockMinutes || 90);
+        const usedToday = new Set<string>();
         const skippedForDay = new Set(activePlan.skippedSubjectsByDate?.[iso] || []);
         const pinnedQueue = [...(activePlan.pinnedSubjectsByDate?.[iso] || [])];
-        let firstSkippedIdx = -1;
 
-        for (let blockIdx = 0; blockIdx < targetSlots && availableDayMin >= 20; blockIdx++) {
-          if (remainingPool.every((m) => m <= 0)) {
-            remainingPool = resetCyclePool();
+        for (let blockIdx = 0; blockIdx < targetSlots; blockIdx++) {
+          let sub: (typeof orderedSubjects)[number] | null = null;
+
+          // 1) Matéria escolhida explicitamente pelo usuário via "+ Mat."
+          while (pinnedQueue.length > 0 && !sub) {
+            const pinId = pinnedQueue.shift()!;
+            sub = orderedSubjects.find((s) => s.id === pinId) || null;
           }
 
-          let chosen = -1;
-          let wasPinned = false;
-          // 1) Se o usuário escolheu matérias específicas para este dia (+ Mat.), prioriza na ordem escolhida
-          while (pinnedQueue.length > 0 && chosen === -1) {
-            const pinId = pinnedQueue.shift()!;
-            const pIdx = orderedSubjects.findIndex((s) => s.id === pinId);
-            if (pIdx !== -1) {
-              chosen = pIdx;
-              wasPinned = true;
+          // 2) Matérias adiadas de dias anteriores (removidas com ×) — prioriza sem repetir hoje nem o dia anterior
+          if (!sub && deferredQueue.length > 0) {
+            let defIdx = deferredQueue.findIndex(
+              (s) => !skippedForDay.has(s.id) && !usedToday.has(s.id) && !prevDaySubjectIds.has(s.id)
+            );
+            if (defIdx === -1) {
+              defIdx = deferredQueue.findIndex((s) => !skippedForDay.has(s.id) && !usedToday.has(s.id));
+            }
+            if (defIdx !== -1) {
+              sub = deferredQueue.splice(defIdx, 1)[0];
             }
           }
 
-          // 2) Caso contrário, procura próxima matéria na ordem do ciclo que ainda tem tempo, não foi usada hoje e não foi removida deste dia
-          if (chosen === -1) {
+          // 3) Próxima matéria da ordem do ciclo que não foi usada hoje, não foi removida hoje e não esteve no dia anterior
+          if (!sub) {
             for (let step = 0; step < orderedSubjects.length; step++) {
               const idx = (cursorIdx + step) % orderedSubjects.length;
-              if (remainingPool[idx] <= 0) continue;
-              if (skippedForDay.has(orderedSubjects[idx].id)) {
-                if (firstSkippedIdx === -1) firstSkippedIdx = idx;
+              const cand = orderedSubjects[idx];
+              if (usedToday.has(cand.id)) continue;
+              if (skippedForDay.has(cand.id)) {
+                if (!deferredQueue.some((d) => d.id === cand.id)) deferredQueue.push(cand);
                 continue;
               }
-              if (!usedToday.has(idx)) {
-                chosen = idx;
-                break;
+              if (prevDaySubjectIds.has(cand.id) && orderedSubjects.length > targetSlots) {
+                continue;
               }
+              sub = cand;
+              cursorIdx = (idx + 1) % orderedSubjects.length;
+              break;
             }
           }
-          // Se todas não-removidas com saldo já foram usadas hoje, pega a próxima não-removida com saldo
-          if (chosen === -1) {
+
+          // Fallback se todas as disponíveis estiveram no dia anterior (caso haja poucas matérias)
+          if (!sub) {
             for (let step = 0; step < orderedSubjects.length; step++) {
               const idx = (cursorIdx + step) % orderedSubjects.length;
-              if (remainingPool[idx] > 0 && !skippedForDay.has(orderedSubjects[idx].id)) {
-                chosen = idx;
+              const cand = orderedSubjects[idx];
+              if (!usedToday.has(cand.id) && !skippedForDay.has(cand.id)) {
+                sub = cand;
+                cursorIdx = (idx + 1) % orderedSubjects.length;
                 break;
               }
             }
           }
-          if (chosen === -1) break;
 
-          const sub = orderedSubjects[chosen];
-          const remainingSlots = targetSlots - blockIdx;
-          const idealSlot = roundToHalfHour(Math.max(30, Math.round(availableDayMin / remainingSlots)));
-          const maxForThisBlock = roundToHalfHour(Math.min(availableDayMin, Math.max(slotCap, idealSlot)));
-          const poolAvail = remainingPool[chosen] > 0 ? remainingPool[chosen] : extraSlotMin;
-          let sliceMin = roundToHalfHour(Math.min(maxForThisBlock, poolAvail));
-          if (remainingPool[chosen] > 0 && remainingPool[chosen] - sliceMin > 0 && remainingPool[chosen] - sliceMin < 25) {
-            sliceMin = roundToHalfHour(remainingPool[chosen]);
-          }
+          if (!sub) break;
 
           const id = `${activePlan.id}-${iso}-${blockIdx}`;
           const finalDate = overrides[id] || iso;
@@ -745,7 +740,7 @@ export default function AgendaPage() {
             subjectId: sub.id,
             name: sub.name,
             color: sub.color,
-            minutes: syncInfo.loggedMinutes ?? sliceMin,
+            minutes: syncInfo.loggedMinutes ?? defaultMin,
             done: syncInfo.done,
             overdue: !syncInfo.done && finalDate < today,
             loggedMinutes: syncInfo.loggedMinutes,
@@ -755,19 +750,9 @@ export default function AgendaPage() {
             loggedMethod: syncInfo.loggedMethod,
           });
 
-          availableDayMin -= sliceMin;
-          if (remainingPool[chosen] > 0) {
-            remainingPool[chosen] = Math.max(0, remainingPool[chosen] - sliceMin);
-            if (remainingPool[chosen] < 20) remainingPool[chosen] = 0;
-          }
-          usedToday.add(chosen);
-          if (!wasPinned) {
-            cursorIdx = (chosen + 1) % orderedSubjects.length;
-          }
+          usedToday.add(sub.id);
         }
-        if (firstSkippedIdx !== -1 && remainingPool[firstSkippedIdx] > 0) {
-          cursorIdx = firstSkippedIdx;
-        }
+        prevDaySubjectIds = usedToday;
       }
       appendExtraLoggedBlocks();
       return out;
@@ -2121,8 +2106,6 @@ export default function AgendaPage() {
                 {(() => {
                   const nextTodayBlock = scheduledBlocks.find((b) => b.date === today && !b.done);
                   if (!nextTodayBlock) return null;
-                  const h = Math.floor(nextTodayBlock.minutes / 60);
-                  const m = nextTodayBlock.minutes % 60;
                   return (
                     <div className="card-surface rounded-xl px-3 py-1.5 border-l-4 border-l-teal-600 flex items-center gap-2.5 max-w-full">
                       <div className="min-w-0">
@@ -2131,9 +2114,6 @@ export default function AgendaPage() {
                         </span>
                         <span className="text-xs font-extrabold truncate">
                           {nextTodayBlock.name}
-                        </span>
-                        <span className="text-[11px] text-muted-theme ml-1">
-                          ({h > 0 ? `${h}h` : ''}{m > 0 ? `${m}m` : ''})
                         </span>
                       </div>
                       <button
@@ -2292,13 +2272,20 @@ export default function AgendaPage() {
                                     </button>
                                   )}
                                 </div>
-                                <p className="text-[10px] text-muted-theme font-semibold">
-                                  {b.loggedMinutes ? 'Estudado: ' : ''}
-                                  {b.minutes >= 60
-                                    ? `${Math.floor(b.minutes / 60)}h${b.minutes % 60 > 0 ? ` ${b.minutes % 60}m` : ''}`
-                                    : `${b.minutes} min`}
-                                  {b.loggedQuestions ? ` · ${b.loggedQuestions.correct}/${b.loggedQuestions.total} q` : ''}
-                                </p>
+                                {(b.loggedMinutes || b.loggedQuestions) && (
+                                  <p className="text-[10px] text-emerald-700 dark:text-emerald-300 font-semibold">
+                                    {b.loggedMinutes
+                                      ? `Estudado: ${
+                                          b.loggedMinutes >= 60
+                                            ? `${Math.floor(b.loggedMinutes / 60)}h${b.loggedMinutes % 60 > 0 ? ` ${b.loggedMinutes % 60}m` : ''}`
+                                            : `${b.loggedMinutes} min`
+                                        }`
+                                      : ''}
+                                    {b.loggedQuestions
+                                      ? `${b.loggedMinutes ? ' · ' : ''}${b.loggedQuestions.correct}/${b.loggedQuestions.total} q`
+                                      : ''}
+                                  </p>
+                                )}
                                 {b.done && b.loggedTopics && b.loggedTopics.length > 0 && (
                                   <div className="space-y-0.5 pt-0.5 border-t border-theme/50">
                                     {b.loggedTopics.map((tp, tIdx) => (
@@ -2941,11 +2928,14 @@ export default function AgendaPage() {
                           <h3 className={`font-extrabold text-base ${b.done ? 'line-through opacity-60' : ''}`}>
                             {b.name}
                           </h3>
-                          <span className="text-xs font-bold px-2.5 py-0.5 rounded-full card-surface text-muted-theme">
-                            {b.minutes >= 60
-                              ? `${Math.floor(b.minutes / 60)}h${b.minutes % 60 > 0 ? ` ${b.minutes % 60}m` : ''}`
-                              : `${b.minutes} min`}
-                          </span>
+                          {b.loggedMinutes && (
+                            <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                              Estudado:{' '}
+                              {b.loggedMinutes >= 60
+                                ? `${Math.floor(b.loggedMinutes / 60)}h${b.loggedMinutes % 60 > 0 ? ` ${b.loggedMinutes % 60}m` : ''}`
+                                : `${b.loggedMinutes} min`}
+                            </span>
+                          )}
                           {b.done && (
                             <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-600 text-white">
                               Estudado
