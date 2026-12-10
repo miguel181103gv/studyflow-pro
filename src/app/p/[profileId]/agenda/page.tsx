@@ -667,23 +667,17 @@ export default function AgendaPage() {
               : Math.max(1, Math.round(baseDayMin / (activePlan.blockMinutes || 90)))
             : 0;
         const targetSlots = Math.max(0, baseSlots + slotDelta);
-        if (targetSlots <= 0) continue;
+        const pinnedIds = activePlan.pinnedSubjectsByDate?.[iso] || [];
+        if (targetSlots <= 0 && pinnedIds.length === 0) continue;
 
         const defaultMin = roundToHalfHour(activePlan.blockMinutes || 90);
-        const usedToday = new Set<string>();
+        const usedToday = new Set<string>(pinnedIds);
         const skippedForDay = new Set(activePlan.skippedSubjectsByDate?.[iso] || []);
-        const pinnedQueue = [...(activePlan.pinnedSubjectsByDate?.[iso] || [])];
 
         for (let blockIdx = 0; blockIdx < targetSlots; blockIdx++) {
           let sub: (typeof orderedSubjects)[number] | null = null;
 
-          // 1) Matéria escolhida explicitamente pelo usuário via "+ Mat."
-          while (pinnedQueue.length > 0 && !sub) {
-            const pinId = pinnedQueue.shift()!;
-            sub = orderedSubjects.find((s) => s.id === pinId) || null;
-          }
-
-          // 2) Matérias adiadas de dias anteriores (removidas com ×) — prioriza sem repetir hoje nem o dia anterior
+          // 1) Matérias adiadas de dias anteriores (removidas com ×) — prioriza sem repetir hoje nem o dia anterior
           if (!sub && deferredQueue.length > 0) {
             let defIdx = deferredQueue.findIndex(
               (s) => !skippedForDay.has(s.id) && !usedToday.has(s.id) && !prevDaySubjectIds.has(s.id)
@@ -752,6 +746,32 @@ export default function AgendaPage() {
 
           usedToday.add(sub.id);
         }
+
+        // Emite as matérias escolhidas explicitamente via "+ Mat." com ID próprio (nunca colide com overrides nem é ignorada)
+        pinnedIds.forEach((pinId, pIdx) => {
+          const pinSub = subjects.find((s) => s.id === pinId);
+          if (!pinSub) return;
+          const id = `${activePlan.id}-pin-${iso}-${pIdx}`;
+          const finalDate = overrides[id] || iso;
+          const syncInfo = resolveCycleSync(id, finalDate, pinSub.id);
+          out.push({
+            id,
+            date: finalDate,
+            subjectId: pinSub.id,
+            name: pinSub.name,
+            color: pinSub.color,
+            minutes: syncInfo.loggedMinutes ?? defaultMin,
+            done: syncInfo.done,
+            overdue: !syncInfo.done && finalDate < today,
+            loggedMinutes: syncInfo.loggedMinutes,
+            loggedTopics: syncInfo.loggedTopics,
+            loggedQuestions: syncInfo.loggedQuestions,
+            loggedStopPoint: syncInfo.loggedStopPoint,
+            loggedMethod: syncInfo.loggedMethod,
+          });
+          usedToday.add(pinSub.id);
+        });
+
         prevDaySubjectIds = usedToday;
       }
       appendExtraLoggedBlocks();
@@ -775,7 +795,8 @@ export default function AgendaPage() {
             : Math.max(1, Math.round(baseNetMin / (activePlan.blockMinutes || 90)))
           : 0;
       const blocksToday = Math.max(0, baseBlocksToday + slotDelta);
-      if (blocksToday <= 0) continue;
+      const pinnedIdsFixed = activePlan.pinnedSubjectsByDate?.[iso] || [];
+      if (blocksToday <= 0 && pinnedIdsFixed.length === 0) continue;
       const perBlockMinutes = roundToHalfHour(
         hours > 0 && fixedPerDay > 0
           ? Math.max(30, Math.round(baseNetMin / Math.max(1, baseBlocksToday)))
@@ -783,17 +804,12 @@ export default function AgendaPage() {
       );
 
       const skippedForDay = new Set(activePlan.skippedSubjectsByDate?.[iso] || []);
-      const pinnedQueueFixed = [...(activePlan.pinnedSubjectsByDate?.[iso] || [])];
       for (let b = 0; b < blocksToday; b++) {
         let sub: (typeof orderedSubjects)[number] | null = null;
-        while (pinnedQueueFixed.length > 0 && !sub) {
-          const pid = pinnedQueueFixed.shift()!;
-          sub = orderedSubjects.find((s) => s.id === pid) || null;
-        }
-        const defIdx = !sub ? deferredQueue.findIndex((s) => !skippedForDay.has(s.id)) : -1;
-        if (!sub && defIdx !== -1) {
+        const defIdx = deferredQueue.findIndex((s) => !skippedForDay.has(s.id));
+        if (defIdx !== -1) {
           sub = deferredQueue.splice(defIdx, 1)[0];
-        } else if (!sub) {
+        } else {
           for (let tries = 0; tries < orderedSubjects.length; tries++) {
             const cand = orderedSubjects[subjectIdx % orderedSubjects.length];
             subjectIdx++;
@@ -825,6 +841,28 @@ export default function AgendaPage() {
           loggedMethod: syncInfo.loggedMethod,
         });
       }
+      pinnedIdsFixed.forEach((pinId, pIdx) => {
+        const pinSub = subjects.find((s) => s.id === pinId);
+        if (!pinSub) return;
+        const id = `${activePlan.id}-pin-${iso}-${pIdx}`;
+        const finalDate = overrides[id] || iso;
+        const syncInfo = resolveCycleSync(id, finalDate, pinSub.id);
+        out.push({
+          id,
+          date: finalDate,
+          subjectId: pinSub.id,
+          name: pinSub.name,
+          color: pinSub.color,
+          minutes: syncInfo.loggedMinutes ?? perBlockMinutes,
+          done: syncInfo.done,
+          overdue: !syncInfo.done && finalDate < today,
+          loggedMinutes: syncInfo.loggedMinutes,
+          loggedTopics: syncInfo.loggedTopics,
+          loggedQuestions: syncInfo.loggedQuestions,
+          loggedStopPoint: syncInfo.loggedStopPoint,
+          loggedMethod: syncInfo.loggedMethod,
+        });
+      });
     }
     appendExtraLoggedBlocks();
     return out;
@@ -1081,14 +1119,6 @@ export default function AgendaPage() {
     if (!activePlan) return;
     const snapshot: StudyPlan = JSON.parse(JSON.stringify(activePlan));
     updateActivePlan((p) => {
-      const prevSlots = p.extraSlotsByDate || {};
-      const nextSlotVal = (prevSlots[iso] || 0) + 1;
-      const nextSlots = { ...prevSlots };
-      if (nextSlotVal === 0) {
-        delete nextSlots[iso];
-      } else {
-        nextSlots[iso] = nextSlotVal;
-      }
       const prevPinned = p.pinnedSubjectsByDate?.[iso] || [];
       const nextPinned = {
         ...(p.pinnedSubjectsByDate || {}),
@@ -1100,11 +1130,8 @@ export default function AgendaPage() {
         if (filtered.length === 0) delete nextSkipped[iso];
         else nextSkipped[iso] = filtered;
       }
-      const nextSubjectIds = p.subjectIds.includes(subjectId) ? p.subjectIds : [...p.subjectIds, subjectId];
       return {
         ...p,
-        subjectIds: nextSubjectIds,
-        extraSlotsByDate: nextSlots,
         pinnedSubjectsByDate: nextPinned,
         skippedSubjectsByDate: nextSkipped,
       };
@@ -1121,6 +1148,27 @@ export default function AgendaPage() {
     if (!activePlan || block.id.startsWith('extra-log-')) return;
     const iso = block.date;
     const snapshot: StudyPlan = JSON.parse(JSON.stringify(activePlan));
+    // Se o bloco foi adicionado manualmente via "+ Mat." (-pin-), remove direto de pinnedSubjectsByDate
+    if (block.id.includes('-pin-')) {
+      updateActivePlan((p) => {
+        const nextPinned = { ...(p.pinnedSubjectsByDate || {}) };
+        const arr = [...(nextPinned[iso] || [])];
+        const idx = arr.indexOf(block.subjectId);
+        if (idx !== -1) arr.splice(idx, 1);
+        if (arr.length === 0) delete nextPinned[iso];
+        else nextPinned[iso] = arr;
+        const nextOv = { ...(p.movedOverrides || {}) };
+        delete nextOv[block.id];
+        return { ...p, pinnedSubjectsByDate: nextPinned, movedOverrides: nextOv };
+      });
+      notify(
+        `"${block.name}" removida de ${formatDateBR(iso).slice(0, 5)}.`,
+        'success',
+        () => updateActivePlan(() => snapshot)
+      );
+      return;
+    }
+
     // Se o bloco foi trazido para este dia via Mover, remove o override primeiro
     if (activePlan.movedOverrides?.[block.id]) {
       updateActivePlan((p) => {
