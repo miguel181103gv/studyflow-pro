@@ -228,7 +228,7 @@ export default function CicloPage() {
   useEffect(() => {
     const triggerSaveModal = () => {
       if (!stopwatch.subjectId) return;
-      if (activeReviewMode && stopwatch.subjectId === activeReviewMode.subjectId) {
+      if (stopwatch.subjectId === '__REVIEW_GENERAL__' || (activeReviewMode && stopwatch.subjectId === activeReviewMode.subjectId)) {
         openReviewRegisterModal(true);
       } else {
         openRegisterModal(stopwatch.subjectId, true);
@@ -287,14 +287,14 @@ export default function CicloPage() {
   }
 
   function startGeneralReviewStopwatch() {
-    const anchorSubId = subjects[0]?.id;
-    if (!anchorSubId) {
+    if (subjects.length === 0) {
       notify('Adicione pelo menos uma matéria no Edital primeiro.', 'error');
       return;
     }
+    const generalId = '__REVIEW_GENERAL__';
     const payload = {
       isGeneral: true,
-      subjectId: anchorSubId,
+      subjectId: generalId,
       topicId: null,
       label: 'Revisão Geral',
     };
@@ -304,7 +304,7 @@ export default function CicloPage() {
     } catch {
       // ignore
     }
-    startStopwatch(anchorSubId, null);
+    startStopwatch(generalId, null);
     notify('Cronômetro de Revisão Geral iniciado! Ao terminar, clique em Finalizar & Salvar.', 'success');
   }
 
@@ -770,14 +770,14 @@ export default function CicloPage() {
                 <p className="text-xs font-semibold uppercase tracking-wider text-muted-theme">
                   Matéria ativa
                 </p>
-                {activeReviewMode && stopwatch.subjectId === activeReviewMode.subjectId && (
+                {(stopwatch.subjectId === '__REVIEW_GENERAL__' || (activeReviewMode && stopwatch.subjectId === activeReviewMode.subjectId)) && (
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300">
                     Modo Revisão
                   </span>
                 )}
               </div>
               <p className="text-lg font-extrabold mt-0.5">
-                {activeReviewMode?.isGeneral && stopwatch.subjectId === activeReviewMode.subjectId
+                {(stopwatch.subjectId === '__REVIEW_GENERAL__' || (activeReviewMode?.isGeneral && stopwatch.subjectId === activeReviewMode.subjectId))
                   ? 'Revisão Geral'
                   : subjects.find((s) => s.id === stopwatch.subjectId)?.name ||
                     'Nenhuma matéria selecionada'}
@@ -810,7 +810,7 @@ export default function CicloPage() {
                   </button>
                   <button
                     onClick={() => {
-                      if (activeReviewMode && stopwatch.subjectId === activeReviewMode.subjectId) {
+                      if (stopwatch.subjectId === '__REVIEW_GENERAL__' || (activeReviewMode && stopwatch.subjectId === activeReviewMode.subjectId)) {
                         openReviewRegisterModal(true);
                       } else {
                         openRegisterModal(stopwatch.subjectId!, true);
@@ -1996,7 +1996,7 @@ export default function CicloPage() {
                 type="button"
                 onClick={() => {
                   setShowStopChoiceModal(false);
-                  if (activeReviewMode && stopwatch.subjectId === activeReviewMode.subjectId) {
+                  if (stopwatch.subjectId === '__REVIEW_GENERAL__' || (activeReviewMode && stopwatch.subjectId === activeReviewMode.subjectId)) {
                     openReviewRegisterModal(true);
                   } else {
                     openRegisterModal(stopwatch.subjectId!, true);

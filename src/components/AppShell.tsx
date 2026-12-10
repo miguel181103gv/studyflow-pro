@@ -983,8 +983,8 @@ export function AppShell({
                   title="Clique para abrir o Ciclo de Estudos"
                   className="flex items-center gap-2 hover:opacity-80 transition text-left cursor-pointer"
                 >
-                  <span className="font-bold text-teal-800 dark:text-teal-300 hidden md:inline truncate max-w-[140px]">
-                    {activeSubject?.name}
+                  <span className={`font-bold hidden md:inline truncate max-w-[140px] ${stopwatch.subjectId === '__REVIEW_GENERAL__' ? 'text-amber-700 dark:text-amber-300' : 'text-teal-800 dark:text-teal-300'}`}>
+                    {stopwatch.subjectId === '__REVIEW_GENERAL__' ? 'Revisão Geral' : activeSubject?.name}
                   </span>
                   <span className="font-mono text-sm font-extrabold">
                     {formatDurationHMS(stopwatch.elapsedSeconds)}
@@ -1172,7 +1172,7 @@ export function AppShell({
             <h2 className="text-lg font-bold">Encerrar cronômetro?</h2>
             <p className="text-sm text-muted-theme leading-relaxed">
               Você tem <strong>{formatDurationHMS(stopwatch.elapsedSeconds)}</strong> registrados em{' '}
-              <strong>{activeSubject?.name || 'sua sessão atual'}</strong>. Deseja salvar este estudo ou descartar?
+              <strong>{stopwatch.subjectId === '__REVIEW_GENERAL__' ? 'Revisão Geral' : activeSubject?.name || 'sua sessão atual'}</strong>. Deseja salvar este estudo ou descartar?
             </p>
             <div className="space-y-2.5 pt-1">
               <button
@@ -1219,7 +1219,7 @@ export function AppShell({
             <h2 className="text-lg font-bold">Cronômetro ativo em andamento</h2>
             <p className="text-sm text-muted-theme leading-relaxed">
               Você está com <strong>{formatDurationHMS(stopwatch.elapsedSeconds)}</strong> marcados em{' '}
-              <strong>{activeSubject?.name || 'uma matéria'}</strong>. O que deseja fazer antes de trocar de concurso?
+              <strong>{stopwatch.subjectId === '__REVIEW_GENERAL__' ? 'Revisão Geral' : activeSubject?.name || 'uma matéria'}</strong>. O que deseja fazer antes de trocar de concurso?
             </p>
             <div className="space-y-2.5 pt-1">
               <button
