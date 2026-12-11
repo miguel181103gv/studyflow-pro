@@ -1150,14 +1150,47 @@ export default function CicloPage() {
         </div>
       </div>
 
-      {/* Últimos Estudos */}
+      {/* Últimos Estudos (apenas estudos e revisões, sem questões isoladas/simulados) */}
+      {(() => {
+        const isOnlyQuestionsOrQuiz = (l: {
+          method?: string | null;
+          duration_seconds?: number;
+          questions_total?: number;
+        }) => {
+          const m = (l.method || '').toLowerCase().trim();
+          if (
+            m === 'questões' ||
+            m === 'questoes' ||
+            m.includes('questões de fora') ||
+            m.includes('questoes de fora') ||
+            m.includes('banco de questões') ||
+            m.includes('banco de questoes') ||
+            m.includes('questões de revisão') ||
+            m.includes('questoes de revisao') ||
+            m.includes('quiz') ||
+            m.includes('simulado')
+          ) {
+            return true;
+          }
+          if ((l.duration_seconds || 0) === 0 && (l.questions_total || 0) > 0) {
+            return true;
+          }
+          return false;
+        };
+        const recentStudyLogs = studyLogs.filter((l) => !isOnlyQuestionsOrQuiz(l));
+        return (
       <div className="card-surface rounded-3xl p-6">
-        <h2 className="font-bold text-lg mb-4">Últimos Estudos Registrados</h2>
-        {studyLogs.length === 0 ? (
-          <p className="text-sm text-muted-theme">Nenhum estudo registrado ainda.</p>
+        <div className="flex items-center justify-between gap-2 mb-4">
+          <h2 className="font-bold text-lg">Últimos Estudos Registrados</h2>
+          <span className="text-[11px] font-semibold text-muted-theme">
+            Estudos e revisões
+          </span>
+        </div>
+        {recentStudyLogs.length === 0 ? (
+          <p className="text-sm text-muted-theme">Nenhum estudo ou revisão registrado ainda.</p>
         ) : (
           <div className="space-y-2.5">
-            {studyLogs.slice(0, 15).map((log) => {
+            {recentStudyLogs.slice(0, 15).map((log) => {
               const s = subjects.find((sb) => sb.id === log.subject_id);
               const t = topics.find((tp) => tp.id === log.topic_id);
               const isGeneralRev =
@@ -1213,6 +1246,8 @@ export default function CicloPage() {
           </div>
         )}
       </div>
+        );
+      })()}
 
       {/* Estatísticas de Horas */}
       <div className="card-surface rounded-3xl p-5 sm:p-6 space-y-5">

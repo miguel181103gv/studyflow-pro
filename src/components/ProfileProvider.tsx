@@ -136,6 +136,7 @@ interface ProfileContextValue {
     payload: Omit<AIReport, 'id' | 'user_id' | 'profile_id' | 'created_at'>
   ) => Promise<void>;
   addFlashcards: (items: { subject_id: string; topic_id: string | null; front: string; back: string }[]) => Promise<void>;
+  updateFlashcard: (id: string, patch: { subject_id?: string; topic_id?: string | null; front?: string; back?: string }) => Promise<void>;
   reviewFlashcard: (card: Flashcard, quality: 1 | 2 | 3 | 4) => Promise<void>;
   deleteFlashcard: (id: string) => Promise<void>;
 }
@@ -1548,6 +1549,36 @@ export function ProfileProvider({
     });
   };
 
+  const updateFlashcard = async (
+    id: string,
+    patch: { subject_id?: string; topic_id?: string | null; front?: string; back?: string }
+  ) => {
+    const prevCard = flashcards.find((c) => c.id === id);
+    const cleanPatch: { subject_id?: string; topic_id?: string | null; front?: string; back?: string } = {};
+    if (patch.subject_id !== undefined) cleanPatch.subject_id = patch.subject_id;
+    if (patch.topic_id !== undefined) cleanPatch.topic_id = patch.topic_id;
+    if (patch.front !== undefined) cleanPatch.front = patch.front.trim();
+    if (patch.back !== undefined) cleanPatch.back = patch.back.trim();
+
+    setFlashcards((prev) => prev.map((c) => (c.id === id ? { ...c, ...cleanPatch } : c)));
+    await withSync(async () => {
+      const supabase = createClient();
+      await supabase.from('flashcards').update(cleanPatch).eq('id', id);
+      if (prevCard) {
+        notify('Flashcard atualizado!', 'success', async () => {
+          const rollback = {
+            subject_id: prevCard.subject_id,
+            topic_id: prevCard.topic_id,
+            front: prevCard.front,
+            back: prevCard.back,
+          };
+          setFlashcards((prev) => prev.map((c) => (c.id === id ? { ...c, ...rollback } : c)));
+          await supabase.from('flashcards').update(rollback).eq('id', id);
+        });
+      }
+    });
+  };
+
   const deleteFlashcard = async (id: string) => {
     const deleted = flashcards.find((c) => c.id === id);
     setFlashcards((prev) => prev.filter((c) => c.id !== id));
@@ -1832,6 +1863,7 @@ export function ProfileProvider({
         deleteSimulado,
         addAIReport,
         addFlashcards,
+        updateFlashcard,
         reviewFlashcard,
         deleteFlashcard,
       }}

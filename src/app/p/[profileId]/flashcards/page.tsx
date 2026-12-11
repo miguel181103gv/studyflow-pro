@@ -22,6 +22,7 @@ import {
   Globe2,
   FileText,
   PenLine,
+  Pencil,
   ChevronRight,
   ChevronDown,
   ArrowLeft,
@@ -146,6 +147,7 @@ export default function FlashcardsPage() {
     addSubject,
     addTopic,
     addFlashcards,
+    updateFlashcard,
     reviewFlashcard,
     deleteFlashcard,
   } = useProfile();
@@ -182,6 +184,45 @@ export default function FlashcardsPage() {
   const [showCreatePanel, setShowCreatePanel] = useState(false);
   const [previewCardId, setPreviewCardId] = useState<string | null>(null);
   const [previewFlipped, setPreviewFlipped] = useState(false);
+
+  // Editar flashcard salvo
+  const [editingCardId, setEditingCardId] = useState<string | null>(null);
+  const [editCardSubjectId, setEditCardSubjectId] = useState('');
+  const [editCardTopicId, setEditCardTopicId] = useState('');
+  const [editCardFront, setEditCardFront] = useState('');
+  const [editCardBack, setEditCardBack] = useState('');
+  const [savingEditCard, setSavingEditCard] = useState(false);
+
+  function openEditCardModal(card: {
+    id: string;
+    subject_id: string;
+    topic_id: string | null;
+    front: string;
+    back: string;
+  }) {
+    setEditingCardId(card.id);
+    setEditCardSubjectId(card.subject_id || '');
+    setEditCardTopicId(card.topic_id || '');
+    setEditCardFront(cleanCardSide(card.front));
+    setEditCardBack(cleanCardSide(card.back));
+  }
+
+  async function handleSaveEditCard(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingCardId || !editCardFront.trim() || !editCardBack.trim()) return;
+    setSavingEditCard(true);
+    try {
+      await updateFlashcard(editingCardId, {
+        subject_id: editCardSubjectId || undefined,
+        topic_id: editCardTopicId || null,
+        front: cleanCardSide(editCardFront),
+        back: cleanCardSide(editCardBack),
+      });
+      setEditingCardId(null);
+    } finally {
+      setSavingEditCard(false);
+    }
+  }
   const [createTab, setCreateTab] = useState<CreateTab>('manual');
   const [targetSubjectId, setTargetSubjectId] = useState('');
   const [targetTopicId, setTargetTopicId] = useState('');
@@ -1284,6 +1325,19 @@ export default function FlashcardsPage() {
                             {isDue ? 'Revisar hoje' : formatDateBR(card.due_date).slice(0, 5)}
                           </span>
                         </div>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openEditCardModal(card);
+                          }}
+                          title="Editar flashcard"
+                          aria-label="Editar flashcard"
+                          className="p-1 rounded-lg hover:bg-teal-500/15 text-muted-theme hover:text-teal-500 shrink-0"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
                         <button
                           type="button"
                           onClick={(e) => {
@@ -1306,6 +1360,7 @@ export default function FlashcardsPage() {
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
+                        </div>
                       </div>
 
                       {(s || t) && (
@@ -1381,13 +1436,26 @@ export default function FlashcardsPage() {
                   </button>
                 )}
               </div>
-              <button
-                onClick={() => setStudying(false)}
-                aria-label="Fechar sessão"
-                className="p-2 rounded-xl subtle-surface shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {activeStudyCard && (
+                  <button
+                    type="button"
+                    onClick={() => openEditCardModal(activeStudyCard)}
+                    title="Editar este flashcard"
+                    aria-label="Editar este flashcard"
+                    className="p-2 rounded-xl subtle-surface text-muted-theme hover:text-teal-500 transition"
+                  >
+                    <Pencil className="w-4 h-4" />
+                  </button>
+                )}
+                <button
+                  onClick={() => setStudying(false)}
+                  aria-label="Fechar sessão"
+                  className="p-2 rounded-xl subtle-surface shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             {activeStudyCard ? (
@@ -1532,7 +1600,18 @@ export default function FlashcardsPage() {
                 </button>
               )}
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-theme">
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-theme">
+                <button
+                  type="button"
+                  onClick={() => {
+                    openEditCardModal(card);
+                    setPreviewCardId(null);
+                  }}
+                  className="px-3.5 py-2 rounded-xl subtle-surface border border-theme hover:border-teal-500/50 text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <Pencil className="w-3.5 h-3.5 text-teal-600" />
+                  Editar
+                </button>
                 <button
                   type="button"
                   onClick={() => setPreviewCardId(null)}
@@ -1545,6 +1624,122 @@ export default function FlashcardsPage() {
           </div>
         );
       })()}
+
+      {/* Modal de Edição de Flashcard */}
+      {editingCardId && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setEditingCardId(null)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSaveEditCard}
+            className="card-surface w-full max-w-lg rounded-3xl p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Pencil className="w-4 h-4 text-teal-500" />
+                <h3 className="font-bold text-base">Editar Flashcard</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingCardId(null)}
+                className="p-1.5 rounded-xl subtle-surface text-muted-theme hover:opacity-80"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-muted-theme mb-1">
+                  Matéria
+                </label>
+                <select
+                  value={editCardSubjectId}
+                  onChange={(e) => {
+                    setEditCardSubjectId(e.target.value);
+                    setEditCardTopicId('');
+                  }}
+                  required
+                  className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-semibold"
+                >
+                  {subjects.map((sub) => (
+                    <option key={sub.id} value={sub.id}>
+                      {sub.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-muted-theme mb-1">
+                  Tópico (opcional)
+                </label>
+                <select
+                  value={editCardTopicId}
+                  onChange={(e) => setEditCardTopicId(e.target.value)}
+                  className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-semibold"
+                >
+                  <option value="">Geral da matéria</option>
+                  {topics
+                    .filter((tp) => tp.subject_id === editCardSubjectId)
+                    .map((tp) => (
+                      <option key={tp.id} value={tp.id}>
+                        {tp.title}
+                      </option>
+                    ))}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-muted-theme mb-1">
+                Frente (Pergunta / Conceito) *
+              </label>
+              <textarea
+                rows={3}
+                required
+                value={editCardFront}
+                onChange={(e) => setEditCardFront(e.target.value)}
+                placeholder="Digite a pergunta ou conceito..."
+                className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs leading-relaxed resize-y"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-muted-theme mb-1">
+                Verso (Resposta) *
+              </label>
+              <textarea
+                rows={4}
+                required
+                value={editCardBack}
+                onChange={(e) => setEditCardBack(e.target.value)}
+                placeholder="Digite a resposta..."
+                className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs leading-relaxed resize-y"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-theme">
+              <button
+                type="button"
+                onClick={() => setEditingCardId(null)}
+                className="px-4 py-2 rounded-xl subtle-surface text-xs font-bold"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={savingEditCard || !editCardFront.trim() || !editCardBack.trim()}
+                className="px-5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <Check className="w-3.5 h-3.5" />
+                {savingEditCard ? 'Salvando...' : 'Salvar alterações'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }
