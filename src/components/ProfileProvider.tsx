@@ -580,8 +580,8 @@ export function ProfileProvider({
         const { merged, localHadExtra } = mergeDictionaryLists(localDict, cloudDict);
         if (merged.length > 0) {
           writeLocalDictionary(profileId, merged);
-          if (localHadExtra && userId) {
-            void syncDictionaryToCloud(userId, profileId, merged);
+          if (localHadExtra && user.id) {
+            void syncDictionaryToCloud(user.id, profileId, merged);
           }
         }
       }

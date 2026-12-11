@@ -5,7 +5,7 @@ import { useAiProviderName } from '@/lib/useAiProvider';
 import { useProfile } from '@/components/ProfileProvider';
 import { useGlobal } from '@/components/GlobalProvider';
 import { dispatchDictionaryUpdated } from '@/components/DictionaryText';
-import { syncDictionaryToCloud } from '@/lib/dictSync';
+import { readLocalDictionary, writeLocalDictionary, syncDictionaryToCloud, sortDictEntries } from '@/lib/dictSync';
 import { DuplicateWarningBanner } from '@/components/DuplicateWarningBanner';
 import { compareShortTerms, findSimilarItems } from '@/lib/similarity';
 import {
@@ -127,11 +127,7 @@ export default function DicionarioPage() {
   useEffect(() => {
     const load = () => {
       try {
-        const raw = localStorage.getItem(storageKey);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) setEntries(parsed);
-        }
+        setEntries(readLocalDictionary(profile?.id || 'default'));
       } catch {
         // ignore
       }
@@ -139,21 +135,15 @@ export default function DicionarioPage() {
     load();
     window.addEventListener('sf-dictionary-updated', load);
     return () => window.removeEventListener('sf-dictionary-updated', load);
-  }, [storageKey]);
+  }, [profile?.id]);
 
   function saveEntries(next: DictEntry[]) {
-    const sorted = [...next].sort((a, b) =>
-      a.word.localeCompare(b.word, 'pt-BR', { sensitivity: 'base' })
-    );
+    const sorted = sortDictEntries(next);
     setEntries(sorted);
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(sorted));
-      dispatchDictionaryUpdated();
-      if (userId && profile?.id) {
-        void syncDictionaryToCloud(userId, profile.id, sorted);
-      }
-    } catch {
-      // ignore
+    const pid = profile?.id || 'default';
+    writeLocalDictionary(pid, sorted);
+    if (userId && profile?.id) {
+      void syncDictionaryToCloud(userId, profile.id, sorted);
     }
   }
 

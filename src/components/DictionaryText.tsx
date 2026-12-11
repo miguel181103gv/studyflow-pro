@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useProfile } from './ProfileProvider';
+import { readLocalDictionary } from '@/lib/dictSync';
 import { CLOUD_SYNC_EVENT, pushLeiSecaToCloud } from '@/lib/cloudSync';
 import { BookOpen, Edit3, ExternalLink, Globe, Loader2, Scale, Search, Star, X } from 'lucide-react';
 import { parseLeiSecaBlocks } from '@/lib/leiSecaParser';
@@ -322,21 +323,13 @@ function buildDictIndex(entries: DictEntryLite[]): DictIndex {
 
 export function useDictionaryIndex(): DictIndex {
   const { profile } = useProfile();
-  const storageKey = `sf_dictionary_${profile?.id || 'default'}`;
+  const pid = profile?.id || 'default';
   const [entries, setEntries] = useState<DictEntryLite[]>([]);
 
   useEffect(() => {
     const load = () => {
       try {
-        const raw = localStorage.getItem(storageKey);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) {
-            setEntries(parsed);
-            return;
-          }
-        }
-        setEntries([]);
+        setEntries(readLocalDictionary(pid));
       } catch {
         setEntries([]);
       }
@@ -348,7 +341,7 @@ export function useDictionaryIndex(): DictIndex {
       window.removeEventListener(DICT_EVENT, load);
       window.removeEventListener('storage', load);
     };
-  }, [storageKey]);
+  }, [pid]);
 
   return useMemo(() => buildDictIndex(entries), [entries]);
 }

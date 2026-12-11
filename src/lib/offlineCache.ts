@@ -16,11 +16,18 @@ export interface OfflineProfileSnapshot {
 }
 
 const PREFIX = 'sf_offline_snapshot_v1_';
+const MAX_SNAPSHOT_BYTES = 800_000;
 
 export function saveOfflineSnapshot(profileId: string, snapshot: OfflineProfileSnapshot) {
   if (!profileId || typeof window === 'undefined') return;
   try {
-    localStorage.setItem(`${PREFIX}${profileId}`, JSON.stringify(snapshot));
+    const serialized = JSON.stringify(snapshot);
+    if (serialized.length > MAX_SNAPSHOT_BYTES) {
+      // Evita consumir toda a cota de 5MB do localStorage com cache descartável
+      localStorage.removeItem(`${PREFIX}${profileId}`);
+      return;
+    }
+    localStorage.setItem(`${PREFIX}${profileId}`, serialized);
   } catch {
     // ignore quota errors
   }

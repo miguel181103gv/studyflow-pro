@@ -12,7 +12,7 @@ import { formatDurationHMS, todayISO } from '@/lib/utils';
 import type { ThemeId } from '@/lib/types';
 import { getStudyMode } from '@/lib/studyModes';
 import { dispatchDictionaryUpdated, type DictEntryLite } from './DictionaryText';
-import { syncDictionaryToCloud } from '@/lib/dictSync';
+import { readLocalDictionary, writeLocalDictionary, syncDictionaryToCloud, sortDictEntries } from '@/lib/dictSync';
 import { findSimilarItems } from '@/lib/similarity';
 import { DuplicateWarningBanner } from './DuplicateWarningBanner';
 import { QuickLawLookupModal } from './QuickLawLookupModal';
@@ -385,10 +385,7 @@ export function AppShell({
     setQuickDictSubjectId(ctx.subId || '');
     setQuickDictConfirmDup(false);
     try {
-      const dictKey = `sf_dictionary_${profile?.id || 'default'}`;
-      const raw = localStorage.getItem(dictKey);
-      const parsed = raw ? JSON.parse(raw) : [];
-      setQuickDictExisting(Array.isArray(parsed) ? parsed : []);
+      setQuickDictExisting(readLocalDictionary(profile?.id || 'default'));
     } catch {
       setQuickDictExisting([]);
     }
@@ -448,12 +445,9 @@ export function AppShell({
       if (!finalExample && aiData.example) finalExample = aiData.example;
     }
 
-    const dictKey = `sf_dictionary_${profile.id}`;
     try {
-      const raw = localStorage.getItem(dictKey);
-      const prev = raw ? JSON.parse(raw) : [];
-      const arr = Array.isArray(prev) ? prev : [];
-      const next = [
+      const arr = readLocalDictionary(profile.id);
+      const next = sortDictEntries([
         ...arr,
         {
           id: `dict-${Date.now()}`,
@@ -463,30 +457,41 @@ export function AppShell({
           subject_id: quickDictSubjectId || undefined,
           created_at: new Date().toISOString(),
         },
-      ].sort((a, b) => a.word.localeCompare(b.word, 'pt-BR', { sensitivity: 'base' }));
-      localStorage.setItem(dictKey, JSON.stringify(next));
-      dispatchDictionaryUpdated();
+      ]);
+      const savedLocal = writeLocalDictionary(profile.id, next);
+      let savedCloud = false;
       if (userId && profile?.id) {
-        void syncDictionaryToCloud(userId, profile.id, next);
+        if (savedLocal) {
+          void syncDictionaryToCloud(userId, profile.id, next);
+          savedCloud = true;
+        } else {
+          savedCloud = await syncDictionaryToCloud(userId, profile.id, next);
+        }
+      }
+      if (!savedLocal && !savedCloud) {
+        notify('Não foi possível salvar no Dicionário (armazenamento cheio e sem conexão com a nuvem).', 'error');
+        return;
       }
       setQuickDictConfirmDup(false);
       setQuickDictOpen(false);
-      notify(`"${finalWord}" adicionado ao Dicionário!`, 'success');
+      notify(
+        savedLocal
+          ? `"${finalWord}" adicionado ao Dicionário!`
+          : `"${finalWord}" salvo no Dicionário na nuvem!`,
+        'success'
+      );
     } catch {
       notify('Não foi possível salvar no Dicionário.', 'error');
     }
   }
 
-  function handleMergeQuickDict(targetId: string) {
+  async function handleMergeQuickDict(targetId: string) {
     const newTerm = quickDictWord.trim();
     if (!newTerm || !profile?.id) return;
-    const dictKey = `sf_dictionary_${profile.id}`;
     try {
-      const raw = localStorage.getItem(dictKey);
-      const prev = raw ? JSON.parse(raw) : [];
-      const arr = Array.isArray(prev) ? prev : [];
+      const arr = readLocalDictionary(profile.id);
       let mergedTargetWord = '';
-      const next = arr.map((entry: { id: string; word: string; aliases?: string[]; meaning: string; created_at: string }) => {
+      const next = arr.map((entry) => {
         if (entry.id !== targetId) return entry;
         mergedTargetWord = entry.word;
         const existingAliases = Array.isArray(entry.aliases) ? entry.aliases : [];
@@ -498,17 +503,20 @@ export function AppShell({
           : [...existingAliases, newTerm];
         const extraMeaning = quickDictMeaning.trim();
         const updatedMeaning =
-          extraMeaning && !entry.meaning.toLowerCase().includes(extraMeaning.toLowerCase())
+          extraMeaning && !(entry.meaning || '').toLowerCase().includes(extraMeaning.toLowerCase())
             ? `${entry.meaning}
 
 • ${newTerm}: ${extraMeaning}`
             : entry.meaning;
         return { ...entry, aliases: nextAliases, meaning: updatedMeaning };
       });
-      localStorage.setItem(dictKey, JSON.stringify(next));
-      dispatchDictionaryUpdated();
+      const savedLocal = writeLocalDictionary(profile.id, next);
       if (userId && profile?.id) {
-        void syncDictionaryToCloud(userId, profile.id, next);
+        if (savedLocal) {
+          void syncDictionaryToCloud(userId, profile.id, next);
+        } else {
+          await syncDictionaryToCloud(userId, profile.id, next);
+        }
       }
       setQuickDictConfirmDup(false);
       setQuickDictOpen(false);
