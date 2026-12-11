@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAiProviderName } from '@/lib/useAiProvider';
 import { useProfile } from '@/components/ProfileProvider';
@@ -8,7 +9,7 @@ import { pushQuestionsToCloud } from '@/lib/cloudSync';
 import { DictionaryText } from '@/components/DictionaryText';
 import { useGlobal } from '@/components/GlobalProvider';
 import { addDaysISO, formatDateBR, todayISO } from '@/lib/utils';
-import { BookOpen, Layers, CheckCircle2, Sparkles, FileText, PlusCircle, Loader2, X, Trash2, RefreshCw, ArrowLeft, ArrowRight, XCircle, Play, Pause } from 'lucide-react';
+import { BookOpen, Layers, CheckCircle2, Sparkles, FileText, PlusCircle, Loader2, X, Trash2, RefreshCw, ArrowLeft, ArrowRight, XCircle, Play, Pause, ChevronDown, ChevronRight } from 'lucide-react';
 
 interface QuizQuestion {
   statement: string;
@@ -44,7 +45,9 @@ export default function RevisoesPage() {
     startStopwatch,
     pauseStopwatch,
   } = useProfile();
+  const router = useRouter();
   const aiName = useAiProviderName();
+  const [expandedRevSubjects, setExpandedRevSubjects] = useState<Record<string, boolean>>({});
   const { aiJobs, runAiJob, dismissAiJob, notify } = useGlobal();
 
   const today = todayISO();
@@ -413,189 +416,165 @@ ${q.statement}`;
           Nenhuma revisão nesta aba. Marque tópicos em &ldquo;Edital Verticalizado&rdquo; para agendar revisões!
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
-          {filtered.map((rev) => {
-            const sub = subjects.find((s) => s.id === rev.subject_id);
-            const topic = topics.find((t) => t.id === rev.topic_id);
-            const hlCount = highlights.filter((h) => h.topic_id === rev.topic_id).length;
-            const jobId = `quiz:${profile?.id || 'default'}:${rev.id}`;
-            const job = aiJobs[jobId];
-            const isQuizRunning = job?.status === 'running';
-            const savedQuiz = savedQuizzesByRev[rev.id];
-            const isQuizReady = (job?.status === 'done' && Boolean(job.result)) || Boolean(savedQuiz);
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 items-start">
+          {(() => {
+            const bySubject = new Map<string, typeof filtered>();
+            for (const rev of filtered) {
+              const list = bySubject.get(rev.subject_id) || [];
+              list.push(rev);
+              bySubject.set(rev.subject_id, list);
+            }
+            const groupedEntries = Array.from(bySubject.entries()).sort((a, b) => {
+              const sa = subjects.find((s) => s.id === a[0]);
+              const sb = subjects.find((s) => s.id === b[0]);
+              return (sa?.cycle_order ?? 999) - (sb?.cycle_order ?? 999);
+            });
 
-            return (
-              <div
-                key={rev.id}
-                className="card-surface rounded-2xl p-3.5 flex flex-col justify-between gap-2.5 shadow-sm border border-theme hover:border-teal-500/45 transition"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap mb-1">
-                    <Link
-                      href={`/p/${profile?.id}/estudos?subject=${encodeURIComponent(rev.subject_id)}&topic=${encodeURIComponent(rev.topic_id)}`}
-                      title="Abrir matéria e tópico no Edital Verticalizado"
-                      className="text-[11px] font-bold px-2.5 py-0.5 rounded-full text-white hover:opacity-90 hover:underline transition"
-                      style={{ backgroundColor: sub?.color || '#0d9488' }}
-                    >
-                      {sub?.name}
-                    </Link>
-                    <span className="text-[11px] px-2 py-0.5 rounded-full subtle-surface font-medium">
-                      Revisão {rev.interval_days}d
-                    </span>
-                    <span className="text-[11px] text-muted-theme">
-                      Data: {formatDateBR(rev.due_date)}
-                    </span>
-                  </div>
-                  <Link
-                    href={`/p/${profile?.id}/questoes?subject=${encodeURIComponent(rev.subject_id)}&topic=${encodeURIComponent(rev.topic_id)}`}
-                    title="Abrir questões deste tópico"
-                    className="font-semibold text-sm hover:text-teal-500 hover:underline transition inline-block"
-                  >
-                    {topic?.title || 'Tópico'}
-                  </Link>
-                </div>
+            return groupedEntries.map(([subId, subReviews]) => {
+              const sub = subjects.find((s) => s.id === subId);
+              const isOpen = Boolean(expandedRevSubjects[subId]);
+              const overdueCount = subReviews.filter((r) => !r.completed && r.due_date < today).length;
 
-                <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-theme/60">
-                  <button
-                    onClick={() => setHighlightsTopicId(rev.topic_id)}
-                    className="px-2.5 py-1 rounded-lg subtle-surface text-[11px] font-medium inline-flex items-center gap-1"
-                  >
-                    <FileText className="w-3.5 h-3.5" />
-                    Grifos ({hlCount})
-                  </button>
-                  <Link
-                    href={`/p/${profile?.id}/flashcards?subject=${encodeURIComponent(rev.subject_id)}&topic=${encodeURIComponent(rev.topic_id)}`}
-                    title="Abrir Flashcards desta matéria"
-                    className="px-2.5 py-1 rounded-lg subtle-surface hover:border-teal-500/50 border border-transparent text-[11px] font-medium inline-flex items-center gap-1 transition"
-                  >
-                    <Layers className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-                    Flashcards
-                  </Link>
-                  <Link
-                    href={`/p/${profile?.id}/questoes?subject=${encodeURIComponent(rev.subject_id)}&topic=${encodeURIComponent(rev.topic_id)}`}
-                    title="Ir para o Banco de Questões desta matéria"
-                    className="px-2.5 py-1 rounded-lg subtle-surface hover:border-teal-500/50 border border-transparent text-[11px] font-medium inline-flex items-center gap-1 transition"
-                  >
-                    <BookOpen className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-                    Questões
-                  </Link>
-                  <button
-                    onClick={() => quickAddQuestions(rev.subject_id, rev.topic_id)}
-                    title="Registrar quantidade de questões feitas manualmente"
-                    className="px-2 py-1 rounded-lg subtle-surface text-[11px] font-medium inline-flex items-center gap-1"
-                  >
-                    <PlusCircle className="w-3.5 h-3.5" />
-                    + Qtd
-                  </button>
-                  <button
+              return (
+                <div
+                  key={subId}
+                  className="card-surface rounded-2xl border border-theme overflow-hidden shadow-xs transition hover:border-teal-500/45"
+                >
+                  {/* Cabeçalho expansível da Matéria */}
+                  <div
+                    role="button"
+                    tabIndex={0}
                     onClick={() =>
-                      openGeminiQuiz(
-                        rev.id,
-                        rev.subject_id,
-                        rev.topic_id,
-                        sub?.name || 'Matéria',
-                        topic?.title || 'Tópico'
-                      )
+                      setExpandedRevSubjects((prev) => ({ ...prev, [subId]: !prev[subId] }))
                     }
-                    className={`px-2.5 py-1 rounded-lg text-white text-[11px] font-semibold inline-flex items-center gap-1 ${
-                      isQuizReady
-                        ? 'bg-emerald-600 hover:bg-emerald-500'
-                        : 'bg-violet-600 hover:bg-violet-500'
-                    }`}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setExpandedRevSubjects((prev) => ({ ...prev, [subId]: !prev[subId] }));
+                      }
+                    }}
+                    className="p-4 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition"
                   >
-                    {isQuizRunning ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Sparkles className="w-3.5 h-3.5" />
-                    )}
-                    {isQuizRunning
-                      ? 'Gerando Quiz...'
-                      : savedQuiz?.savedStats
-                      ? `Ver Quiz (${savedQuiz.savedStats.correct}/${savedQuiz.savedStats.total})`
-                      : isQuizReady
-                      ? 'Abrir Quiz Salvo'
-                      : `Quiz ${aiName}`}
-                  </button>
-                  {!rev.completed && (
-                    <>
-                      <button
-                        onClick={() => {
-                          const isThisRunning =
-                            stopwatch.running &&
-                            stopwatch.subjectId === rev.subject_id &&
-                            stopwatch.topicId === rev.topic_id;
-                          if (isThisRunning) {
-                            pauseStopwatch();
-                            return;
-                          }
-                          try {
-                            localStorage.setItem(
-                              `sf_stopwatch_review_mode_${profile?.id || 'default'}`,
-                              JSON.stringify({
-                                reviewId: rev.id,
-                                subjectId: rev.subject_id,
-                                topicId: rev.topic_id,
-                                label: topic?.title || `Revisão D+${rev.interval_days}`,
-                              })
-                            );
-                          } catch {
-                            // ignore
-                          }
-                          startStopwatch(rev.subject_id, rev.topic_id);
-                          notify(
-                            'Cronômetro de revisão iniciado! Ao terminar, clique em "Encerrar e salvar" no Ciclo para contar nas horas.',
-                            'success'
-                          );
-                        }}
-                        className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-semibold inline-flex items-center gap-1"
-                        title="Iniciar cronômetro desta revisão para contar nas estatísticas de horas"
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className="w-3 h-3 rounded-full shrink-0"
+                        style={{ backgroundColor: sub?.color || '#0d9488' }}
+                      />
+                      <div className="min-w-0">
+                        <h2 className="font-bold text-sm leading-snug truncate">
+                          {sub?.name || 'Matéria'}
+                        </h2>
+                        <div className="flex items-center gap-1.5 mt-0.5">
+                          <span className="text-[11px] text-muted-theme font-medium">
+                            {subReviews.length} {subReviews.length === 1 ? 'tópico' : 'tópicos'}
+                          </span>
+                          {overdueCount > 0 && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-500/15 text-rose-600 dark:text-rose-300">
+                              {overdueCount} {overdueCount === 1 ? 'atrasada' : 'atrasadas'}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Link
+                        href={`/p/${profile?.id}/questoes?subject=${encodeURIComponent(subId)}`}
+                        onClick={(e) => e.stopPropagation()}
+                        title="Ir para as questões desta matéria"
+                        className="px-2.5 py-1.5 rounded-xl subtle-surface hover:bg-teal-600 hover:text-white border border-theme text-[11px] font-bold inline-flex items-center gap-1 transition"
                       >
-                        {stopwatch.running &&
-                        stopwatch.subjectId === rev.subject_id &&
-                        stopwatch.topicId === rev.topic_id ? (
-                          <>
-                            <Pause className="w-3.5 h-3.5" />
-                            Pausar
-                          </>
+                        <BookOpen className="w-3.5 h-3.5" />
+                        Questões
+                      </Link>
+                      <span className="p-1.5 rounded-xl subtle-surface text-muted-theme">
+                        {isOpen ? (
+                          <ChevronDown className="w-4 h-4" />
                         ) : (
-                          <>
-                            <Play className="w-3.5 h-3.5 fill-current" />
-                            Cronometrar
-                          </>
+                          <ChevronRight className="w-4 h-4" />
                         )}
-                      </button>
-                      <button
-                        onClick={() => postponeReview(rev.id, addDaysISO(today, 1))}
-                        className="px-2.5 py-1 rounded-lg subtle-surface hover:opacity-85 text-xs font-semibold"
-                        title={`Adiar para ${formatDateBR(addDaysISO(today, 1))}`}
-                      >
-                        Adiar → {formatDateBR(addDaysISO(today, 1)).slice(0, 5)}
-                      </button>
-                      <button
-                        onClick={() => completeReview(rev.id)}
-                        className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-semibold inline-flex items-center gap-1"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        Concluir
-                      </button>
-                    </>
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Lista de tópicos expandida */}
+                  {isOpen && (
+                    <div className="px-3.5 pb-3.5 pt-1 space-y-2 border-t border-theme/60">
+                      {subReviews.map((rev) => {
+                        const topic = topics.find((t) => t.id === rev.topic_id);
+                        const isOverdue = !rev.completed && rev.due_date < today;
+                        return (
+                          <div
+                            key={rev.id}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() =>
+                              router.push(
+                                `/p/${profile?.id}/estudos?subject=${encodeURIComponent(rev.subject_id)}&topic=${encodeURIComponent(rev.topic_id)}`
+                              )
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                router.push(
+                                  `/p/${profile?.id}/estudos?subject=${encodeURIComponent(rev.subject_id)}&topic=${encodeURIComponent(rev.topic_id)}`
+                                );
+                              }
+                            }}
+                            title="Clique para abrir este tópico no Edital Verticalizado"
+                            className="rounded-xl subtle-surface border border-theme hover:border-teal-500/50 p-3 space-y-2.5 cursor-pointer transition"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="font-semibold text-xs leading-snug text-[var(--text-main)]">
+                                {topic?.title || 'Tópico'}
+                              </p>
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                                  isOverdue
+                                    ? 'bg-rose-500/15 text-rose-600 dark:text-rose-300'
+                                    : 'card-surface text-muted-theme'
+                                }`}
+                              >
+                                D+{rev.interval_days} · {formatDateBR(rev.due_date).slice(0, 5)}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center justify-end gap-1.5">
+                              <Link
+                                href={`/p/${profile?.id}/questoes?subject=${encodeURIComponent(rev.subject_id)}&topic=${encodeURIComponent(rev.topic_id)}`}
+                                onClick={(e) => e.stopPropagation()}
+                                className="px-2.5 py-1 rounded-lg card-surface border border-theme hover:border-teal-500/50 text-[11px] font-semibold inline-flex items-center gap-1 transition"
+                              >
+                                <BookOpen className="w-3 h-3 text-teal-600 dark:text-teal-400" />
+                                Questões
+                              </Link>
+                              {!rev.completed && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void completeReview(rev.id);
+                                  }}
+                                  className="px-3 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold inline-flex items-center gap-1 transition"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  Concluir
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   )}
-                  <button
-                    onClick={() => deleteReview(rev.id)}
-                    title="Excluir revisão"
-                    aria-label="Excluir revisão"
-                    className="p-1.5 rounded-xl subtle-surface hover:bg-rose-500/15 text-muted-theme hover:text-rose-600 transition"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
                 </div>
-              </div>
-            );
-          })}
+              );
+            });
+          })()}
         </div>
       )}
 
-      {/* Grifos Modal */}
+            {/* Grifos Modal */}
       {highlightsTopicId && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
           <div className="card-surface w-full max-w-lg rounded-3xl p-6 max-h-[80vh] overflow-y-auto animate-pop-in">

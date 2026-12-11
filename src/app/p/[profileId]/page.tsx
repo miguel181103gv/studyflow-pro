@@ -46,6 +46,7 @@ import {
 export default function DashboardPage() {
   const {
     userEmail,
+    userDisplayName,
     profile,
     subjects,
     topics,
@@ -690,7 +691,7 @@ export default function DashboardPage() {
               })()}
             </p>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              {getGreeting()}{userEmail ? `, ${userEmail.split('@')[0].replace(/[0-9._-]+/g, ' ').trim().split(' ')[0].replace(/^./, (c) => c.toUpperCase())}` : ''}
+              {getGreeting()}{userDisplayName ? `, ${userDisplayName}` : userEmail ? `, ${userEmail.split('@')[0].replace(/[0-9._-]+/g, ' ').trim().split(' ')[0].replace(/^./, (c) => c.toUpperCase())}` : ''}
             </h1>
             <p className="text-sm text-muted-theme mt-0.5">
               <strong>{profile?.name}</strong>

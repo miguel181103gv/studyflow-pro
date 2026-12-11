@@ -115,6 +115,80 @@ export default function CadernoErrosPage() {
   const [editingTopicEntryId, setEditingTopicEntryId] = useState<string | null>(null);
   const [editEntrySubjectId, setEditEntrySubjectId] = useState('');
   const [editEntryTopicId, setEditEntryTopicId] = useState('');
+  const [editingFullEntry, setEditingFullEntry] = useState<typeof errors[number] | null>(null);
+  const [efSubjectId, setEfSubjectId] = useState('');
+  const [efTopicId, setEfTopicId] = useState('');
+  const [efErrorCause, setEfErrorCause] = useState('Lacuna teórica');
+  const [efHeader, setEfHeader] = useState('');
+  const [efStatement, setEfStatement] = useState('');
+  const [efOptions, setEfOptions] = useState<DigitizedOption[]>([]);
+  const [efUserAnswer, setEfUserAnswer] = useState('');
+  const [efCorrectAnswer, setEfCorrectAnswer] = useState('');
+  const [efExplanation, setEfExplanation] = useState('');
+  const [efGoldenRule, setEfGoldenRule] = useState('');
+  const [savingFullEdit, setSavingFullEdit] = useState(false);
+
+  function openFullEditModal(entry: typeof errors[number]) {
+    const parsed = parseDigitizedQuestion(entry.question_text);
+    setEditingFullEntry(entry);
+    setEfSubjectId(entry.subject_id || subjects[0]?.id || '');
+    setEfTopicId(entry.topic_id || '');
+    setEfErrorCause(entry.error_cause || 'Lacuna teórica');
+    setEfHeader(parsed?.header || '');
+    setEfStatement(parsed?.statement || entry.question_text || '');
+    setEfOptions(parsed?.options ? parsed.options.map((o) => ({ ...o })) : []);
+    setEfUserAnswer(entry.user_answer || '');
+    setEfCorrectAnswer(entry.correct_answer || '');
+    setEfExplanation(entry.explanation || '');
+    setEfGoldenRule(entry.golden_rule || '');
+  }
+
+  async function handleSaveFullEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingFullEntry) return;
+    setSavingFullEdit(true);
+    try {
+      const prevSnapshot = {
+        subject_id: editingFullEntry.subject_id,
+        topic_id: editingFullEntry.topic_id,
+        error_cause: editingFullEntry.error_cause,
+        question_text: editingFullEntry.question_text,
+        user_answer: editingFullEntry.user_answer,
+        correct_answer: editingFullEntry.correct_answer,
+        explanation: editingFullEntry.explanation,
+        golden_rule: editingFullEntry.golden_rule,
+      };
+      const cleanOpts = efOptions
+        .map((o) => ({ letter: o.letter.trim().toUpperCase(), text: o.text.trim() }))
+        .filter((o) => o.letter && o.text);
+      const nextQuestionText =
+        cleanOpts.length > 0
+          ? `${encodeDigitizedQuestion({
+              header: efHeader.trim() || undefined,
+              statement: efStatement.trim(),
+              options: cleanOpts,
+            })}
+${efStatement.trim()}`
+          : efStatement.trim();
+      const targetId = editingFullEntry.id;
+      await updateErrorEntry(targetId, {
+        subject_id: efSubjectId || editingFullEntry.subject_id,
+        topic_id: efTopicId || null,
+        error_cause: efErrorCause.trim() || 'Lacuna teórica',
+        question_text: nextQuestionText,
+        user_answer: efUserAnswer.trim().toUpperCase(),
+        correct_answer: efCorrectAnswer.trim().toUpperCase(),
+        explanation: efExplanation.trim(),
+        golden_rule: efGoldenRule.trim(),
+      });
+      setEditingFullEntry(null);
+      notify('Questão atualizada!', 'success', () => {
+        void updateErrorEntry(targetId, prevSnapshot);
+      });
+    } finally {
+      setSavingFullEdit(false);
+    }
+  }
 
   const [showAdd, setShowAdd] = useState(false);
   const [subjectId, setSubjectId] = useState('');
@@ -718,6 +792,15 @@ export default function CadernoErrosPage() {
                       ) : (
                         <ChevronUp className="w-3.5 h-3.5" />
                       )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openFullEditModal(entry)}
+                      title="Editar questão, matéria, tópico e categoria"
+                      aria-label="Editar questão"
+                      className="p-1.5 rounded-lg hover:bg-teal-500/15 text-muted-theme hover:text-teal-600 transition"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
                     </button>
                     <button
                       onClick={() => deleteErrorEntry(entry.id)}
@@ -1520,6 +1603,217 @@ export default function CadernoErrosPage() {
               </div>
             )}
           </div>
+        </div>
+      )}
+      {editingFullEntry && (
+        <div
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4 overflow-hidden"
+          onClick={() => setEditingFullEntry(null)}
+        >
+          <form
+            onSubmit={handleSaveFullEdit}
+            onClick={(e) => e.stopPropagation()}
+            className="card-surface w-full max-w-2xl rounded-3xl p-6 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto animate-pop-in"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-extrabold text-base">Editar Questão (Caderno de Erros)</h3>
+              <button
+                type="button"
+                onClick={() => setEditingFullEntry(null)}
+                className="p-1.5 rounded-xl subtle-surface text-muted-theme hover:opacity-80"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-muted-theme mb-1">Matéria</label>
+                <select
+                  value={efSubjectId}
+                  onChange={(e) => {
+                    setEfSubjectId(e.target.value);
+                    setEfTopicId('');
+                  }}
+                  className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-semibold"
+                >
+                  {subjects.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-muted-theme mb-1">Tópico (opcional)</label>
+                <select
+                  value={efTopicId}
+                  onChange={(e) => setEfTopicId(e.target.value)}
+                  className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-semibold"
+                >
+                  <option value="">Sem tópico específico</option>
+                  {topics
+                    .filter((t) => t.subject_id === efSubjectId)
+                    .map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.title}
+                      </option>
+                    ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-bold text-muted-theme mb-1">
+                  Categoria / Motivo do erro
+                </label>
+                <select
+                  value={
+                    [
+                      'Lacuna teórica',
+                      'Falta de atenção',
+                      'Interpretação de texto',
+                      'Pegadinha da banca',
+                      'Esquecimento / Revisão',
+                      'Erro no Quiz',
+                      'Erro no Quiz de Revisão',
+                    ].includes(efErrorCause)
+                      ? efErrorCause
+                      : '__CUSTOM__'
+                  }
+                  onChange={(e) => {
+                    if (e.target.value !== '__CUSTOM__') setEfErrorCause(e.target.value);
+                  }}
+                  className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-semibold"
+                >
+                  <option value="Lacuna teórica">Lacuna teórica</option>
+                  <option value="Falta de atenção">Falta de atenção</option>
+                  <option value="Interpretação de texto">Interpretação de texto</option>
+                  <option value="Pegadinha da banca">Pegadinha da banca</option>
+                  <option value="Esquecimento / Revisão">Esquecimento / Revisão</option>
+                  <option value="Erro no Quiz">Erro no Quiz</option>
+                  <option value="Erro no Quiz de Revisão">Erro no Quiz de Revisão</option>
+                  <option value="__CUSTOM__">Personalizada (digitar abaixo)</option>
+                </select>
+                <input
+                  type="text"
+                  value={efErrorCause}
+                  onChange={(e) => setEfErrorCause(e.target.value)}
+                  placeholder="Categoria ou motivo do erro..."
+                  className="mt-1.5 w-full rounded-xl subtle-surface border border-theme px-3 py-1.5 text-xs"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-bold text-muted-theme mb-1">Sua resp.</label>
+                  <input
+                    type="text"
+                    maxLength={5}
+                    value={efUserAnswer}
+                    onChange={(e) => setEfUserAnswer(e.target.value)}
+                    placeholder="Ex: B"
+                    className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-bold uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-muted-theme mb-1">Gabarito</label>
+                  <input
+                    type="text"
+                    maxLength={5}
+                    value={efCorrectAnswer}
+                    onChange={(e) => setEfCorrectAnswer(e.target.value)}
+                    placeholder="Ex: C"
+                    className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-bold uppercase"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {efOptions.length > 0 && (
+              <div>
+                <label className="block text-[11px] font-bold text-muted-theme mb-1">Cabeçalho / Banca</label>
+                <input
+                  type="text"
+                  value={efHeader}
+                  onChange={(e) => setEfHeader(e.target.value)}
+                  placeholder="Ex: FCC · 2024 · TRT-MG"
+                  className="w-full rounded-xl subtle-surface border border-theme px-3.5 py-2 text-xs"
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="block text-[11px] font-bold text-muted-theme mb-1">Enunciado</label>
+              <textarea
+                rows={4}
+                value={efStatement}
+                onChange={(e) => setEfStatement(e.target.value)}
+                className="w-full rounded-xl subtle-surface border border-theme px-3.5 py-2 text-xs resize-y"
+              />
+            </div>
+
+            {efOptions.length > 0 && (
+              <div className="space-y-2">
+                <label className="block text-[11px] font-bold text-muted-theme">Alternativas</label>
+                {efOptions.map((opt, idx) => (
+                  <div key={idx} className="flex items-start gap-2">
+                    <span className="w-7 h-7 rounded-lg subtle-surface border border-theme text-xs font-extrabold flex items-center justify-center shrink-0 mt-0.5">
+                      {opt.letter}
+                    </span>
+                    <textarea
+                      rows={2}
+                      value={opt.text}
+                      onChange={(e) =>
+                        setEfOptions((prev) =>
+                          prev.map((o, i) => (i === idx ? { ...o, text: e.target.value } : o))
+                        )
+                      }
+                      className="flex-1 rounded-xl subtle-surface border border-theme px-3 py-1.5 text-xs resize-y"
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div>
+              <label className="block text-[11px] font-bold text-muted-theme mb-1">Explicação / Comentário</label>
+              <textarea
+                rows={3}
+                value={efExplanation}
+                onChange={(e) => setEfExplanation(e.target.value)}
+                className="w-full rounded-xl subtle-surface border border-theme px-3.5 py-2 text-xs resize-y"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-muted-theme mb-1">Regra de Ouro (opcional)</label>
+              <input
+                type="text"
+                value={efGoldenRule}
+                onChange={(e) => setEfGoldenRule(e.target.value)}
+                placeholder="Resumo curto para nunca mais errar..."
+                className="w-full rounded-xl subtle-surface border border-theme px-3.5 py-2 text-xs"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-theme">
+              <button
+                type="button"
+                onClick={() => setEditingFullEntry(null)}
+                className="px-4 py-2 rounded-xl subtle-surface text-xs font-semibold"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={savingFullEdit}
+                className="px-5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white text-xs font-bold"
+              >
+                {savingFullEdit ? 'Salvando...' : 'Salvar alterações'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

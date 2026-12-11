@@ -322,12 +322,25 @@ export default function ProgressoEditalPage() {
       setOpenSubjects((prev) => ({ ...prev, [subParam]: true }));
     }
     if (topicParam) {
+      // Se for subtópico, expande automaticamente o tópico pai para garantir que fique visível
+      const targetIdx = topics.findIndex((t) => t.id === topicParam);
+      if (targetIdx > 0 && isSubtopicTitle(topics[targetIdx].title)) {
+        for (let i = targetIdx - 1; i >= 0; i--) {
+          if (topics[i].subject_id === topics[targetIdx].subject_id && !isSubtopicTitle(topics[i].title)) {
+            const parentId = topics[i].id;
+            setExpandedParents((prev) => ({ ...prev, [parentId]: true }));
+            break;
+          }
+        }
+      }
       setTimeout(() => {
         const el = document.getElementById(`topic-row-${topicParam}`);
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }, 250);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 300);
     }
-  }, [searchParams]);
+  }, [searchParams, topics]);
   const [editalSearch, setEditalSearch] = useState('');
   const [difficultyMap, setDifficultyMap] = useState<Record<string, Difficulty>>({});
   const [pendingDifficultyTopic, setPendingDifficultyTopic] = useState<Topic | null>(null);

@@ -58,6 +58,8 @@ interface ProfileContextValue {
   syncing: boolean;
   userId: string;
   userEmail: string;
+  userDisplayName: string;
+  updateUserDisplayName: (name: string) => Promise<boolean>;
   profile: Profile | null;
   subjects: Subject[];
   allSubjects: Subject[];
@@ -152,6 +154,14 @@ export function ProfileProvider({
   const [syncing, setSyncing] = useState(false);
   const [userId, setUserId] = useState('');
   const [userEmail, setUserEmail] = useState('');
+  const [userDisplayName, setUserDisplayName] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    try {
+      return localStorage.getItem('sf_user_display_name') || '';
+    } catch {
+      return '';
+    }
+  });
   const [profile, setProfile] = useState<Profile | null>(null);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [standbySubjectIds, setStandbySubjectIds] = useState<string[]>([]);
@@ -477,6 +487,17 @@ export function ProfileProvider({
     }
     setUserId(user.id);
     setUserEmail(user.email || '');
+    const metaName = String(
+      user.user_metadata?.display_name || user.user_metadata?.full_name || ''
+    ).trim();
+    if (metaName) {
+      setUserDisplayName(metaName);
+      try {
+        localStorage.setItem('sf_user_display_name', metaName);
+      } catch {
+        // ignore
+      }
+    }
 
     const [
       profRes,
@@ -1721,6 +1742,27 @@ export function ProfileProvider({
   const activeErrors = errors.filter((e) => !standbySet.has(e.subject_id));
   const activeFlashcards = flashcards.filter((f) => !standbySet.has(f.subject_id));
 
+  const updateUserDisplayName = async (rawName: string): Promise<boolean> => {
+    const trimmed = rawName.trim();
+    if (!trimmed) return false;
+    const supabase = createClient();
+    const { error } = await supabase.auth.updateUser({
+      data: { display_name: trimmed },
+    });
+    if (error) {
+      notify(`Erro ao salvar nome: ${error.message}`, 'error');
+      return false;
+    }
+    setUserDisplayName(trimmed);
+    try {
+      localStorage.setItem('sf_user_display_name', trimmed);
+    } catch {
+      // ignore
+    }
+    notify(`Nome atualizado para "${trimmed}"!`, 'success');
+    return true;
+  };
+
   return (
     <ProfileContext.Provider
       value={{
@@ -1728,6 +1770,8 @@ export function ProfileProvider({
         syncing,
         userId,
         userEmail,
+        userDisplayName,
+        updateUserDisplayName,
         profile,
         subjects: activeSubjects,
         allSubjects: subjects,

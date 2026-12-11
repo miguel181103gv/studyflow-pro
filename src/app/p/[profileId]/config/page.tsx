@@ -96,6 +96,8 @@ export default function ConfigPage() {
     updateProfile,
     refreshAll,
     userEmail,
+    userDisplayName,
+    updateUserDisplayName,
     userId,
   } = useProfile();
 
@@ -216,6 +218,11 @@ export default function ConfigPage() {
   }
 
   // Definir senha de acesso para entrar sem Google (ex: iPad antigo)
+  const [displayNameInput, setDisplayNameInput] = useState('');
+  const [savingDisplayName, setSavingDisplayName] = useState(false);
+  useEffect(() => {
+    if (userDisplayName) setDisplayNameInput(userDisplayName);
+  }, [userDisplayName]);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
@@ -792,6 +799,42 @@ export default function ConfigPage() {
           </div>
         </div>
       </div>
+
+      {/* Nome de Exibição do Usuário */}
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!displayNameInput.trim()) return;
+          setSavingDisplayName(true);
+          await updateUserDisplayName(displayNameInput);
+          setSavingDisplayName(false);
+        }}
+        className="card-surface rounded-3xl p-6 space-y-3"
+      >
+        <div>
+          <h2 className="font-bold text-base">Seu Nome no App</h2>
+          <p className="text-xs text-muted-theme mt-0.5">
+            Personalize como você quer ser chamado nas saudações do painel (em vez do nome vindo do Google).
+          </p>
+        </div>
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <input
+            type="text"
+            value={displayNameInput}
+            onChange={(e) => setDisplayNameInput(e.target.value)}
+            placeholder="Ex: Miguel"
+            maxLength={50}
+            className="flex-1 rounded-xl subtle-surface border border-theme px-3.5 py-2.5 text-xs font-semibold"
+          />
+          <button
+            type="submit"
+            disabled={savingDisplayName || !displayNameInput.trim()}
+            className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white text-xs font-bold shrink-0 transition"
+          >
+            {savingDisplayName ? 'Salvando...' : 'Salvar nome'}
+          </button>
+        </div>
+      </form>
 
       {/* Senha de Acesso (para entrar sem precisar do Google) */}
       <form onSubmit={handleSavePassword} className="card-surface rounded-3xl p-6 space-y-4">
