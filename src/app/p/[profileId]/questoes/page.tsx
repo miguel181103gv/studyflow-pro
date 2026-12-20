@@ -1275,6 +1275,54 @@ export default function QuestoesPage() {
     setImgAlreadyDone(false);
   }
 
+  const [generatingImgExpl, setGeneratingImgExpl] = useState(false);
+
+  async function handleGenerateImgExplanation() {
+    if (!imgStatement.trim()) {
+      notify('Digite ou digitalize o enunciado da questão antes de gerar a explicação.', 'error');
+      return;
+    }
+    setGeneratingImgExpl(true);
+    try {
+      const plainQ = [
+        imgHeader.trim(),
+        imgStatement.trim(),
+        ...imgOptions
+          .filter((o) => o.text.trim())
+          .map((o) => `${o.letter}) ${o.text.trim()}`),
+      ]
+        .filter(Boolean)
+        .join('\n');
+      const res = await fetch('/api/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'explain_error',
+          subjectName: effectiveSubject?.name || '',
+          topicTitle: effectiveTopic?.title || '',
+          questionText: plainQ,
+          userAnswer: imgPrevWrong.trim().toUpperCase(),
+          correctAnswer: imgCorrectAnswer.trim().toUpperCase(),
+          errorCause: '',
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) throw new Error(json.error || 'Erro ao gerar explicação.');
+      const combined = [
+        json.data?.golden_rule ? `Regra de Ouro: ${json.data.golden_rule}` : '',
+        json.data?.explanation || '',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+      if (combined) setImgExplanation(combined);
+      notify(`Explicação gerada com ${aiName}!`, 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Erro ao gerar explicação.', 'error');
+    } finally {
+      setGeneratingImgExpl(false);
+    }
+  }
+
   async function handleConvertImageToQuiz(file: File) {
     if (!effectiveSubjectId) return;
     setConverting(true);
@@ -1289,6 +1337,7 @@ export default function QuestoesPage() {
           imageBase64: base64,
           mimeType: file.type || 'image/png',
           subjectName: effectiveSubject?.name || '',
+          skipExplanation: true,
         }),
       });
       const json = await res.json();
@@ -1318,15 +1367,7 @@ export default function QuestoesPage() {
           ? String(json.data.user_wrong_answer).trim().toUpperCase()
           : ''
       );
-      setImgExplanation(
-        [
-          json.data.golden_rule ? `Regra de Ouro: ${json.data.golden_rule}` : '',
-          json.data.explanation || '',
-        ]
-          .filter(Boolean)
-          .join('\n\n')
-      );
-      notify('Questão digitalizada! Revise ou edite os campos abaixo e clique em Salvar Questão.', 'success');
+      notify('Questão digitalizada! Escreva sua explicação (ou clique em Gerar com IA) e salve.', 'success');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Erro ao digitalizar imagem.', 'error');
     } finally {
@@ -2630,14 +2671,29 @@ ${q.statement}`;
                       </div>
 
                       <div>
-                        <label className="block text-[11px] font-bold text-muted-theme mb-1">
-                          Comentário / Explicação (opcional)
-                        </label>
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <label className="block text-[11px] font-bold text-muted-theme">
+                            Comentário / Explicação (opcional)
+                          </label>
+                          <button
+                            type="button"
+                            disabled={generatingImgExpl || converting}
+                            onClick={() => void handleGenerateImgExplanation()}
+                            className="px-2.5 py-1 rounded-lg bg-violet-600/15 hover:bg-violet-600/25 text-violet-700 dark:text-violet-300 text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-50 transition"
+                          >
+                            {generatingImgExpl ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Sparkles className="w-3 h-3" />
+                            )}
+                            {generatingImgExpl ? 'Gerando...' : `Gerar com ${aiName}`}
+                          </button>
+                        </div>
                         <textarea
                           rows={3}
                           value={imgExplanation}
                           onChange={(e) => setImgExplanation(e.target.value)}
-                          placeholder="Explicação do gabarito, artigo de lei ou súmula..."
+                          placeholder="Escreva sua explicação personalizada ou clique no botão acima para gerar com IA..."
                           className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs leading-relaxed resize-y"
                         />
                       </div>

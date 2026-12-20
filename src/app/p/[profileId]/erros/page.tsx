@@ -205,6 +205,96 @@ ${efStatement.trim()}`
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmDupError, setConfirmDupError] = useState(false);
+  const [generatingDraftExpl, setGeneratingDraftExpl] = useState(false);
+
+  const lastTargetStorageKey = `sf_erros_last_target_${profile?.id || 'default'}`;
+
+  function getLastErrorTarget(): { subjectId: string; topicId: string } {
+    // 1. Tenta pela última questão efetivamente adicionada (mais recente por created_at)
+    if (errors.length > 0) {
+      const sorted = [...errors].sort((a, b) =>
+        String(b.created_at || '').localeCompare(String(a.created_at || ''))
+      );
+      const latest = sorted[0];
+      if (latest?.subject_id && subjects.some((sub) => sub.id === latest.subject_id)) {
+        const validTopic =
+          latest.topic_id && topics.some((tp) => tp.id === latest.topic_id && tp.subject_id === latest.subject_id)
+            ? latest.topic_id
+            : '';
+        return { subjectId: latest.subject_id, topicId: validTopic };
+      }
+    }
+    // 2. Fallback no localStorage (última escolha salva)
+    try {
+      const raw = localStorage.getItem(lastTargetStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { subjectId?: string; topicId?: string };
+        if (parsed.subjectId && subjects.some((sub) => sub.id === parsed.subjectId)) {
+          const validTopic =
+            parsed.topicId && topics.some((tp) => tp.id === parsed.topicId && tp.subject_id === parsed.subjectId)
+              ? parsed.topicId
+              : '';
+          return { subjectId: parsed.subjectId, topicId: validTopic };
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return { subjectId: subjects[0]?.id || '', topicId: '' };
+  }
+
+  function openAddErrorModal() {
+    const last = getLastErrorTarget();
+    setSubjectId(last.subjectId);
+    setTopicId(last.topicId);
+    setShowAdd(true);
+  }
+
+  async function generateDraftExplanation() {
+    const plainQ = digitizedDraft
+      ? [
+          digitizedDraft.header,
+          digitizedDraft.statement,
+          ...digitizedDraft.options.map((o) => `${o.letter}) ${o.text}`),
+        ]
+          .filter(Boolean)
+          .join('\n')
+      : questionText.trim();
+    if (!plainQ) {
+      notify('Digite ou digitalize o enunciado da questão antes de gerar a explicação.', 'error');
+      return;
+    }
+    setGeneratingDraftExpl(true);
+    try {
+      const sId = subjectId || subjects[0]?.id || '';
+      const sub = subjects.find((x) => x.id === sId);
+      const top = topics.find((x) => x.id === topicId);
+      const res = await fetch('/api/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'explain_error',
+          subjectName: sub?.name || '',
+          topicTitle: top?.title || '',
+          questionText: plainQ,
+          userAnswer: userAnswer.trim().toUpperCase(),
+          correctAnswer: correctAnswer.trim().toUpperCase(),
+          errorCause,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) throw new Error(json.error || 'Erro ao gerar explicação.');
+      if (json.data?.explanation) setExplanation(String(json.data.explanation).trim());
+      if (json.data?.golden_rule && !goldenRule.trim()) {
+        setGoldenRule(String(json.data.golden_rule).trim());
+      }
+      notify(`Explicação gerada com ${aiName}!`, 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Erro ao gerar explicação.', 'error');
+    } finally {
+      setGeneratingDraftExpl(false);
+    }
+  }
 
   const [drillOpen, setDrillOpen] = useState(false);
   const [drillTitle, setDrillTitle] = useState('');
@@ -252,6 +342,7 @@ ${efStatement.trim()}`
           imageBase64: base64,
           mimeType: file.type || 'image/png',
           subjectName: sub?.name || '',
+          skipExplanation: true,
         }),
       });
       const json = await res.json();
@@ -272,9 +363,7 @@ ${efStatement.trim()}`
         if (json.data.correct_answer) {
           setCorrectAnswer(String(json.data.correct_answer).trim().toUpperCase());
         }
-        if (json.data.golden_rule) setGoldenRule(json.data.golden_rule);
-        if (json.data.explanation) setExplanation(json.data.explanation);
-        notify('Questão digitalizada automaticamente a partir da foto!', 'success');
+        notify('Questão digitalizada! Preencha sua explicação ou clique em "Gerar com IA" se desejar.', 'success');
       }
     } catch {
       // mantém imagem para salvar manualmente
@@ -344,6 +433,16 @@ ${efStatement.trim()}`
         next_review_date: todayISO(),
       });
 
+      try {
+        localStorage.setItem(
+          lastTargetStorageKey,
+          JSON.stringify({ subjectId: sId, topicId: topicId || '' })
+        );
+      } catch {
+        // ignore
+      }
+      setSubjectId(sId);
+      setTopicId(topicId || '');
       setShowAdd(false);
       setQuestionText('');
       setDigitizedDraft(null);
@@ -573,7 +672,7 @@ ${efStatement.trim()}`
           )}
           <button
             type="button"
-            onClick={() => setShowAdd(true)}
+            onClick={openAddErrorModal}
             className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm"
           >
             <Plus className="w-4 h-4" />
@@ -1359,19 +1458,34 @@ ${efStatement.trim()}`
               <input
                 value={goldenRule}
                 onChange={(e) => setGoldenRule(e.target.value)}
-                placeholder="Regra de Ouro (preenchida automaticamente ao digitalizar a foto)"
+                placeholder="Regra de Ouro (opcional — frase curta para nunca mais errar)"
                 className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs"
               />
 
               <div>
-                <label className="block text-[11px] font-semibold text-muted-theme mb-1">
-                  Comentário / Explicação da questão (opcional)
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-[11px] font-semibold text-muted-theme">
+                    Comentário / Explicação da questão (opcional)
+                  </label>
+                  <button
+                    type="button"
+                    disabled={generatingDraftExpl || digitizingUpload}
+                    onClick={() => void generateDraftExplanation()}
+                    className="px-2.5 py-1 rounded-lg bg-violet-600/15 hover:bg-violet-600/25 text-violet-700 dark:text-violet-300 text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-50 transition"
+                  >
+                    {generatingDraftExpl ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3 h-3" />
+                    )}
+                    {generatingDraftExpl ? 'Gerando...' : `Gerar com ${aiName}`}
+                  </button>
+                </div>
                 <textarea
                   rows={3}
                   value={explanation}
                   onChange={(e) => setExplanation(e.target.value)}
-                  placeholder="Escreva ou cole aqui o comentário explicando o gabarito, pegadinhas ou fundamento legal..."
+                  placeholder="Escreva ou cole sua explicação personalizada (ou clique no botão acima para gerar com IA)..."
                   className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs resize-y"
                 />
               </div>

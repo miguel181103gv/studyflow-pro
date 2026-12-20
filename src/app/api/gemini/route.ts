@@ -921,7 +921,7 @@ Retorne exatamente um JSON neste formato:
     }
 
     if (action === 'digitize_error_question') {
-      const { imageBase64, mimeType = 'image/png', subjectName = '' } = body;
+      const { imageBase64, mimeType = 'image/png', subjectName = '', skipExplanation = false } = body;
       if (!imageBase64) {
         return NextResponse.json({ error: 'Envie uma imagem para digitalizar.' }, { status: 400 });
       }
@@ -943,7 +943,7 @@ Regras:
 3. Extraia TODAS as alternativas (A, B, C, D, E ou C/E para Certo/Errado) sem marcas de certo/errado no texto da opção.
 4. Identifique se na imagem aparece qual alternativa o estudante marcou ERRADO (ex: marcada com X vermelho) -> coloque apenas a letra em "user_wrong_answer" (ou "" se não visível).
 5. Identifique o GABARITO CORRETO se visível na imagem (ex: marcada em verde / "Opção correta") ou resolva com precisão -> coloque apenas a letra em "correct_answer".
-6. Gere uma "golden_rule" (Regra de Ouro em 1 frase curta) e uma "explanation" (explicação didática do gabarito).
+6. ${skipExplanation ? 'NÃO gere explicação nem regra de ouro: retorne "golden_rule": "" e "explanation": "" (o aluno escreverá sua própria explicação ou pedirá depois).' : 'Gere uma "golden_rule" (Regra de Ouro em 1 frase curta) e uma "explanation" (explicação didática do gabarito).'}
 
 Retorne SOMENTE um JSON válido neste formato exato:
 {
@@ -2044,7 +2044,7 @@ Regras obrigatórias:
 2. ATENÇÃO CRÍTICA: Blocos como "Gabarito: Letra C" e "Explicação:" (mesmo quando contêm comentários itemizados "a) Incorreta...", "b) Correta...") pertencem À QUESTÃO IMEDIATAMENTE ANTERIOR — NUNCA crie uma questão separada para "Gabarito:" ou "Explicação:"!
 3. Preserve fielmente o enunciado ("statement") e as alternativas ("options": [{"letter":"A","text":"..."}]) de cada questão.
 4. Extraia a letra do gabarito em "correct_answer" (ex: "C", apenas 1 letra A-E ou C/E; se vier "Gabarito: Letra C", retorne "C").
-5. Extraia TODO o comentário/explicação completo (incluindo os itens comentados a, b, c, d, e) dentro do campo "explanation" da respectiva questão.
+5. Se o texto colado trouxer comentário/explicação da questão (incluindo itens comentados a, b, c, d, e), extraia-o dentro de "explanation". Se o texto colado NÃO tiver explicação/comentário, retorne "explanation": "" — NUNCA invente nem gere explicação por conta própria.
 6. Separe banca/órgão/ano em "header" se aparecer no texto (ou "").
 
 Texto colado:

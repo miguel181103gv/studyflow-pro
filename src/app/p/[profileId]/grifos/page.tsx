@@ -563,14 +563,19 @@ export default function GrifosEAnotacoesPage() {
     return (
       <div className="space-y-2.5">
         {bucket.highlights.length > 0 && (
-          <div className="space-y-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 items-start">
             {bucket.highlights.map((h) => {
               const st = getHighlightStyle(h.color);
               const isEditing = editingHlId === h.id;
+              const textLen = (h.text || '').length + (h.note || '').length;
+              const lineBreaks = ((h.text || '').match(/\n/g) || []).length;
+              const isWide = isEditing || textLen > 320 || lineBreaks >= 4;
               return (
                 <div
                   key={h.id}
-                  className={`rounded-2xl p-3.5 border border-theme border-l-4 ${st.cardClass} space-y-2`}
+                  className={`rounded-xl p-3 border border-theme border-l-4 ${st.cardClass} space-y-1.5 ${
+                    isWide ? 'sm:col-span-2 lg:col-span-2' : ''
+                  }`}
                   style={{ borderLeftColor: st.border }}
                 >
                   {isEditing ? (
