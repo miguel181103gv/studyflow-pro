@@ -29,9 +29,12 @@ import {
   ScanText,
   BookOpen,
   Globe2,
+  ArrowLeft,
   ArrowRight,
   ChevronDown,
   ChevronUp,
+  Layers,
+  FolderOpen,
 } from 'lucide-react';
 
 const ERROR_CAUSES = [
@@ -104,6 +107,8 @@ export default function CadernoErrosPage() {
   const [filterSubject, setFilterSubject] = useState('');
   const [filterTopic, setFilterTopic] = useState('');
   const [filterSearch, setFilterSearch] = useState('');
+  const [viewMode, setViewMode] = useState<'subjects' | 'questions'>('subjects');
+  const [expandedSubjects, setExpandedSubjects] = useState<Record<string, boolean>>({});
   const [zoomUrl, setZoomUrl] = useState<string | null>(null);
 
   const [selectedByCard, setSelectedByCard] = useState<Record<string, string>>({});
@@ -637,18 +642,72 @@ ${efStatement.trim()}`
     ? subjects.find((s) => s.id === currentDrillItem.subject_id)
     : undefined;
 
+  const subjectCards = useMemo(() => {
+    const out: {
+      subjectId: string;
+      name: string;
+      color: string;
+      totalErrors: number;
+      topicRows: {
+        id: string;
+        title: string;
+        count: number;
+        isSubtopic: boolean;
+      }[];
+      noTopicCount: number;
+    }[] = [];
+
+    for (const sub of subjects) {
+      const subErrors = errors.filter((e) => e.subject_id === sub.id);
+      if (subErrors.length === 0) continue;
+
+      const subTopics = topics
+        .filter((t) => t.subject_id === sub.id)
+        .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+
+      const topicRows: { id: string; title: string; count: number; isSubtopic: boolean }[] = [];
+      for (const tp of subTopics) {
+        const cnt = subErrors.filter((e) => e.topic_id === tp.id).length;
+        if (cnt > 0) {
+          const isSub = /^\s*↳/.test(tp.title);
+          topicRows.push({
+            id: tp.id,
+            title: tp.title.trim().replace(/^↳\s*/, ''),
+            count: cnt,
+            isSubtopic: isSub,
+          });
+        }
+      }
+      const noTopicCount = subErrors.filter((e) => !e.topic_id).length;
+
+      out.push({
+        subjectId: sub.id,
+        name: sub.name,
+        color: sub.color || '#0d9488',
+        totalErrors: subErrors.length,
+        topicRows,
+        noTopicCount,
+      });
+    }
+    return out;
+  }, [subjects, topics, errors]);
+
+  const activeFilterTopicObj = topics.find((t) => t.id === filterTopic);
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2.5">
         <div>
           <h1 className="text-xl font-bold tracking-tight">Caderno de Erros Inteligente</h1>
           <p className="text-xs text-muted-theme">
-            Envie prints (Ctrl+V) para digitalizar em questões interativas e refaça sem spoiler.
+            {viewMode === 'subjects'
+              ? 'Clique em uma matéria para ver suas questões, ou expanda para escolher um tópico.'
+              : 'Envie prints (Ctrl+V) para digitalizar em questões interativas e refaça sem spoiler.'}
           </p>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          {filterSubject && visibleErrors.length > 0 && (
+          {viewMode === 'questions' && filterSubject && visibleErrors.length > 0 && (
             <button
               type="button"
               onClick={() =>
@@ -658,6 +717,21 @@ ${efStatement.trim()}`
             >
               <BookOpen className="w-4 h-4" />
               Resolver Matéria ({visibleErrors.length})
+            </button>
+          )}
+          {errors.length > 0 && viewMode === 'subjects' && (
+            <button
+              type="button"
+              onClick={() => {
+                setFilterSubject('');
+                setFilterTopic('');
+                setFilterSearch('');
+                setViewMode('questions');
+              }}
+              className="px-4 py-2.5 rounded-xl subtle-surface border border-theme hover:border-teal-500/50 text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <Layers className="w-4 h-4 text-indigo-500" />
+              Todas as Questões ({errors.length})
             </button>
           )}
           {errors.length > 0 && (
@@ -681,8 +755,194 @@ ${efStatement.trim()}`
         </div>
       </div>
 
+      {/* TELA INICIAL: Quadradinhos das Matérias com botão de expandir tópicos */}
+      {viewMode === 'subjects' && (
+        subjectCards.length === 0 ? (
+          <div className="card-surface rounded-2xl p-10 text-center space-y-3">
+            <p className="text-sm text-muted-theme">
+              Nenhum erro cadastrado ainda. Clique em &ldquo;Novo Erro&rdquo; e cole o print da questão para digitalizá-la automaticamente!
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 items-start">
+            {subjectCards.map((card) => {
+              const isExpanded = Boolean(expandedSubjects[card.subjectId]);
+              const totalTopicEntries = card.topicRows.length + (card.noTopicCount > 0 ? 1 : 0);
+              return (
+                <div
+                  key={card.subjectId}
+                  onClick={() => {
+                    setFilterSubject(card.subjectId);
+                    setFilterTopic('');
+                    setFilterSearch('');
+                    setViewMode('questions');
+                  }}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setFilterSubject(card.subjectId);
+                      setFilterTopic('');
+                      setFilterSearch('');
+                      setViewMode('questions');
+                    }
+                  }}
+                  className="card-surface rounded-2xl border border-theme hover:border-teal-500/55 transition shadow-sm overflow-hidden cursor-pointer"
+                  style={{ borderLeftWidth: '4px', borderLeftColor: card.color }}
+                >
+                  <div className="p-4 flex items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: card.color }}
+                        />
+                        <h2 className="font-bold text-sm leading-snug line-clamp-2">
+                          {card.name}
+                        </h2>
+                      </div>
+                      <div className="flex items-center gap-2 flex-wrap text-[11px] text-muted-theme">
+                        <span className="font-bold px-2 py-0.5 rounded-full bg-rose-500/12 text-rose-600 dark:text-rose-300">
+                          {card.totalErrors} {card.totalErrors === 1 ? 'questão' : 'questões'}
+                        </span>
+                        {totalTopicEntries > 0 && (
+                          <span>
+                            {totalTopicEntries} {totalTopicEntries === 1 ? 'tópico' : 'tópicos'}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {totalTopicEntries > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setExpandedSubjects((prev) => ({
+                            ...prev,
+                            [card.subjectId]: !prev[card.subjectId],
+                          }));
+                        }}
+                        title={isExpanded ? 'Recolher tópicos' : 'Expandir tópicos'}
+                        className="px-2.5 py-1.5 rounded-xl subtle-surface border border-theme hover:border-teal-500/50 text-[11px] font-bold text-muted-theme hover:text-[var(--text-main)] inline-flex items-center gap-1 shrink-0 transition"
+                      >
+                        {isExpanded ? (
+                          <>
+                            <ChevronUp className="w-3.5 h-3.5 text-teal-600" />
+                            Recolher
+                          </>
+                        ) : (
+                          <>
+                            <ChevronDown className="w-3.5 h-3.5" />
+                            Tópicos
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+
+                  {isExpanded && totalTopicEntries > 0 && (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="px-3.5 pb-3.5 pt-2 border-t border-theme/60 space-y-1.5 bg-black/[0.015] dark:bg-white/[0.015]"
+                    >
+                      {card.topicRows.map((tr) => (
+                        <button
+                          key={tr.id}
+                          type="button"
+                          onClick={() => {
+                            setFilterSubject(card.subjectId);
+                            setFilterTopic(tr.id);
+                            setFilterSearch('');
+                            setViewMode('questions');
+                          }}
+                          className={`w-full text-left px-3 py-2 rounded-xl subtle-surface hover:border-teal-500/50 border border-theme flex items-center justify-between gap-2 transition ${
+                            tr.isSubtopic ? 'pl-6' : ''
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <FolderOpen className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                            <span className="text-xs font-semibold truncate">{tr.title}</span>
+                          </span>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-600/12 text-teal-700 dark:text-teal-300 shrink-0">
+                            {tr.count}
+                          </span>
+                        </button>
+                      ))}
+                      {card.noTopicCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFilterSubject(card.subjectId);
+                            setFilterTopic('NONE');
+                            setFilterSearch('');
+                            setViewMode('questions');
+                          }}
+                          className="w-full text-left px-3 py-2 rounded-xl subtle-surface hover:border-teal-500/50 border border-theme flex items-center justify-between gap-2 transition"
+                        >
+                          <span className="text-xs font-semibold text-muted-theme truncate">
+                            Sem tópico específico
+                          </span>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-500/15 text-muted-theme shrink-0">
+                            {card.noTopicCount}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )
+      )}
+
+      {/* TELA DE QUESTÕES: Barra de voltar + filtros + grade */}
+      {viewMode === 'questions' && (
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2.5 flex-wrap min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('subjects');
+                setFilterSubject('');
+                setFilterTopic('');
+                setFilterSearch('');
+              }}
+              className="px-3.5 py-2 rounded-xl subtle-surface border border-theme hover:border-teal-500/50 text-xs font-bold inline-flex items-center gap-1.5 transition"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Voltar às Matérias
+            </button>
+            <div className="flex items-center gap-2 min-w-0 flex-wrap">
+              {activeFilterSubjectObj && (
+                <span
+                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                  style={{ backgroundColor: activeFilterSubjectObj.color || '#0d9488' }}
+                />
+              )}
+              <span className="font-bold text-sm truncate">
+                {activeFilterSubjectObj ? activeFilterSubjectObj.name : 'Todas as Questões'}
+              </span>
+              {activeFilterTopicObj && (
+                <span className="text-xs text-muted-theme truncate">
+                  › {activeFilterTopicObj.title.replace(/^↳\s*/, '')}
+                </span>
+              )}
+              {filterTopic === 'NONE' && (
+                <span className="text-xs text-muted-theme">› Sem tópico específico</span>
+              )}
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-teal-600/12 text-teal-700 dark:text-teal-300">
+                {visibleErrors.length}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Barra única compacta: Matéria (select) + Tópico (select) + Busca + Ações */}
-      {errors.length > 0 && (
+      {viewMode === 'questions' && errors.length > 0 && (
         <div className="card-surface rounded-2xl p-2.5 flex flex-wrap items-center gap-2">
           <select
             value={filterSubject}
@@ -770,10 +1030,10 @@ ${efStatement.trim()}`
         </div>
       )}
 
-      {visibleErrors.length === 0 ? (
+      {viewMode === 'questions' && (visibleErrors.length === 0 ? (
         <div className="card-surface rounded-2xl p-10 text-center space-y-3">
           <p className="text-sm text-muted-theme">
-            Nenhum erro cadastrado ainda. Clique em &ldquo;Novo Erro&rdquo; e cole o print da questão para digitalizá-la automaticamente!
+            Nenhuma questão encontrada neste filtro.
           </p>
         </div>
       ) : (
@@ -1267,7 +1527,7 @@ ${efStatement.trim()}`
             );
           })}
         </div>
-      )}
+      ))}
 
       {zoomUrl && (
         <div
