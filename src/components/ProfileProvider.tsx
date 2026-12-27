@@ -118,7 +118,7 @@ interface ProfileContextValue {
   adjustQuestionStatOnDelete: (subjectId: string, topicId: string | null, wasCorrect: boolean) => Promise<void>;
 
   completeReview: (reviewId: string) => Promise<void>;
-  postponeReview: (reviewId: string, newDueDate: string) => Promise<void>;
+  postponeReview: (reviewId: string, newDueDate: string, cascadeFuture?: boolean) => Promise<void>;
   deleteReview: (reviewId: string) => Promise<void>;
   deleteReviewsForTopic: (topicId: string) => Promise<void>;
   addErrorEntry: (
@@ -1349,24 +1349,61 @@ export function ProfileProvider({
     });
   };
 
-  const postponeReview = async (reviewId: string, newDueDate: string) => {
+  const postponeReview = async (reviewId: string, newDueDate: string, cascadeFuture = true) => {
     const prevRev = reviews.find((r) => r.id === reviewId);
+    if (!prevRev) return;
+
+    const updates: { id: string; prevDate: string; nextDate: string }[] = [
+      { id: reviewId, prevDate: prevRev.due_date, nextDate: newDueDate },
+    ];
+
+    if (cascadeFuture) {
+      const subsequent = reviews.filter(
+        (r) =>
+          r.topic_id === prevRev.topic_id &&
+          !r.completed &&
+          r.id !== reviewId &&
+          r.interval_days > prevRev.interval_days
+      );
+      for (const fut of subsequent) {
+        const offsetDays = Math.max(1, fut.interval_days - prevRev.interval_days);
+        updates.push({
+          id: fut.id,
+          prevDate: fut.due_date,
+          nextDate: addDaysISO(newDueDate, offsetDays),
+        });
+      }
+    }
+
+    const nextById = new Map(updates.map((u) => [u.id, u.nextDate]));
+    const prevById = new Map(updates.map((u) => [u.id, u.prevDate]));
+
     setReviews((prev) =>
-      prev.map((r) => (r.id === reviewId ? { ...r, due_date: newDueDate } : r))
+      prev.map((r) => (nextById.has(r.id) ? { ...r, due_date: nextById.get(r.id)! } : r))
     );
+
     await withSync(async () => {
       const supabase = createClient();
-      await supabase.from('spaced_reviews').update({ due_date: newDueDate }).eq('id', reviewId);
-      notify(`Revisão adiada para ${newDueDate.split('-').reverse().join('/')}.`, 'info', async () => {
-        if (!prevRev) return;
+      await Promise.all(
+        updates.map((u) =>
+          supabase.from('spaced_reviews').update({ due_date: u.nextDate }).eq('id', u.id)
+        )
+      );
+      const extraCount = updates.length - 1;
+      const msg =
+        extraCount > 0
+          ? `Revisão remarcada para ${newDueDate.split('-').reverse().join('/')} (+${extraCount} próxima${extraCount === 1 ? '' : 's'} atualizada${extraCount === 1 ? '' : 's'}).`
+          : `Revisão remarcada para ${newDueDate.split('-').reverse().join('/')}.`;
+      notify(msg, 'info', async () => {
         setReviews((prev) =>
-          prev.map((r) => (r.id === reviewId ? { ...r, due_date: prevRev.due_date } : r))
+          prev.map((r) => (prevById.has(r.id) ? { ...r, due_date: prevById.get(r.id)! } : r))
         );
         const sb = createClient();
-        await sb
-          .from('spaced_reviews')
-          .update({ due_date: prevRev.due_date })
-          .eq('id', reviewId);
+        await Promise.all(
+          updates.map((u) =>
+            sb.from('spaced_reviews').update({ due_date: u.prevDate }).eq('id', u.id)
+          )
+        );
       });
     });
   };

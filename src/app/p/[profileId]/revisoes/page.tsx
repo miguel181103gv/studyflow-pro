@@ -9,7 +9,7 @@ import { pushQuestionsToCloud } from '@/lib/cloudSync';
 import { DictionaryText } from '@/components/DictionaryText';
 import { useGlobal } from '@/components/GlobalProvider';
 import { addDaysISO, formatDateBR, todayISO } from '@/lib/utils';
-import { BookOpen, Layers, CheckCircle2, Sparkles, FileText, PlusCircle, Loader2, X, Trash2, RefreshCw, ArrowLeft, ArrowRight, XCircle, Play, Pause, ChevronDown, ChevronRight } from 'lucide-react';
+import { BookOpen, Layers, CheckCircle2, Sparkles, FileText, PlusCircle, Loader2, X, Trash2, RefreshCw, ArrowLeft, ArrowRight, XCircle, Play, Pause, ChevronDown, ChevronRight, CalendarClock } from 'lucide-react';
 
 interface QuizQuestion {
   statement: string;
@@ -48,6 +48,14 @@ export default function RevisoesPage() {
   const router = useRouter();
   const aiName = useAiProviderName();
   const [expandedRevSubjects, setExpandedRevSubjects] = useState<Record<string, boolean>>({});
+  const [postponeRevId, setPostponeRevId] = useState<string | null>(null);
+  const [postponeDate, setPostponeDate] = useState('');
+
+  function openPostponeModal(rev: { id: string; due_date: string }) {
+    const base = rev.due_date < today ? today : rev.due_date;
+    setPostponeRevId(rev.id);
+    setPostponeDate(addDaysISO(base, 1));
+  }
   const { aiJobs, runAiJob, dismissAiJob, notify } = useGlobal();
 
   const today = todayISO();
@@ -549,17 +557,31 @@ ${q.statement}`;
                                 Questões
                               </Link>
                               {!rev.completed && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    void completeReview(rev.id);
-                                  }}
-                                  className="px-3 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold inline-flex items-center gap-1 transition"
-                                >
-                                  <CheckCircle2 className="w-3.5 h-3.5" />
-                                  Concluir
-                                </button>
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openPostponeModal(rev);
+                                    }}
+                                    title="Adiar ou remarcar data desta revisão"
+                                    className="px-2.5 py-1 rounded-lg card-surface border border-theme hover:border-amber-500/55 text-[11px] font-semibold inline-flex items-center gap-1 transition"
+                                  >
+                                    <CalendarClock className="w-3 h-3 text-amber-500" />
+                                    Adiar
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void completeReview(rev.id);
+                                    }}
+                                    className="px-3 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold inline-flex items-center gap-1 transition"
+                                  >
+                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                    Concluir
+                                  </button>
+                                </>
                               )}
                             </div>
                           </div>
@@ -573,6 +595,142 @@ ${q.statement}`;
           })()}
         </div>
       )}
+
+      {/* Modal Adiar / Remarcar Revisão */}
+      {(() => {
+        const targetRev = postponeRevId ? reviews.find((r) => r.id === postponeRevId) : null;
+        if (!targetRev) return null;
+        const targetTopic = topics.find((t) => t.id === targetRev.topic_id);
+        const targetSub = subjects.find((sb) => sb.id === targetRev.subject_id);
+        const baseForPlusOne = targetRev.due_date < today ? today : targetRev.due_date;
+        const plusOneDate = addDaysISO(baseForPlusOne, 1);
+        const futureRevs = reviews
+          .filter(
+            (r) =>
+              r.topic_id === targetRev.topic_id &&
+              !r.completed &&
+              r.id !== targetRev.id &&
+              r.interval_days > targetRev.interval_days
+          )
+          .sort((a, b) => a.interval_days - b.interval_days);
+        const previewDate = postponeDate || plusOneDate;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setPostponeRevId(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="card-surface w-full max-w-md rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl animate-pop-in"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <CalendarClock className="w-4 h-4 text-amber-500 shrink-0" />
+                    <h2 className="font-bold text-base">Adiar / Remarcar Revisão</h2>
+                  </div>
+                  <p className="text-xs text-muted-theme mt-1 truncate">
+                    {targetSub?.name ? `${targetSub.name} · ` : ''}
+                    <strong className="text-[var(--text-main)]">{targetTopic?.title || 'Tópico'}</strong>
+                  </p>
+                  <p className="text-[11px] text-muted-theme mt-0.5">
+                    Atual: <strong>D+{targetRev.interval_days}</strong> ({formatDateBR(targetRev.due_date)})
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPostponeRevId(null)}
+                  className="p-1.5 rounded-xl subtle-surface text-muted-theme hover:opacity-80 shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Opção rápida: +1 dia */}
+              <button
+                type="button"
+                onClick={async () => {
+                  const id = targetRev.id;
+                  setPostponeRevId(null);
+                  await postponeReview(id, plusOneDate, true);
+                }}
+                className="w-full py-2.5 px-4 rounded-2xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-800 dark:text-amber-200 text-xs font-bold flex items-center justify-between transition"
+              >
+                <span>Adiar +1 dia</span>
+                <span className="font-extrabold">→ {formatDateBR(plusOneDate)}</span>
+              </button>
+
+              {/* Opção personalizada: escolher nova data */}
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!postponeDate) return;
+                  const id = targetRev.id;
+                  const dt = postponeDate;
+                  setPostponeRevId(null);
+                  await postponeReview(id, dt, true);
+                }}
+                className="space-y-3 pt-2 border-t border-theme"
+              >
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-muted-theme mb-1.5">
+                    Ou escolher nova data
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={postponeDate}
+                    onChange={(e) => setPostponeDate(e.target.value)}
+                    className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-semibold"
+                  />
+                </div>
+
+                {futureRevs.length > 0 && previewDate && (
+                  <div className="rounded-xl subtle-surface border border-theme p-3 space-y-1">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-teal-600 dark:text-teal-400">
+                      Próximas revisões do tópico serão atualizadas automaticamente:
+                    </p>
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      {futureRevs.map((fr) => {
+                        const nextDt = addDaysISO(
+                          previewDate,
+                          Math.max(1, fr.interval_days - targetRev.interval_days)
+                        );
+                        return (
+                          <span
+                            key={fr.id}
+                            className="text-[11px] font-semibold px-2 py-0.5 rounded-lg card-surface border border-theme"
+                          >
+                            D+{fr.interval_days} → {formatDateBR(nextDt).slice(0, 5)}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setPostponeRevId(null)}
+                    className="px-4 py-2 rounded-xl subtle-surface text-xs font-bold"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!postponeDate}
+                    className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold disabled:opacity-50 transition"
+                  >
+                    Salvar nova data
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
 
             {/* Grifos Modal */}
       {highlightsTopicId && (
