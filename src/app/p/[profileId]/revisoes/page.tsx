@@ -9,7 +9,7 @@ import { pushQuestionsToCloud } from '@/lib/cloudSync';
 import { DictionaryText } from '@/components/DictionaryText';
 import { useGlobal } from '@/components/GlobalProvider';
 import { addDaysISO, formatDateBR, todayISO } from '@/lib/utils';
-import { BookOpen, Layers, CheckCircle2, Sparkles, FileText, PlusCircle, Loader2, X, Trash2, RefreshCw, ArrowLeft, ArrowRight, XCircle, Play, Pause, ChevronDown, ChevronRight, CalendarClock } from 'lucide-react';
+import { BookOpen, Layers, CheckCircle2, Sparkles, FileText, PlusCircle, Loader2, X, Trash2, RefreshCw, ArrowLeft, ArrowRight, XCircle, Play, Pause, ChevronDown, ChevronRight, CalendarClock, CheckSquare, Square } from 'lucide-react';
 
 interface QuizQuestion {
   statement: string;
@@ -38,6 +38,7 @@ export default function RevisoesPage() {
     errors,
     completeReview,
     postponeReview,
+    postponeReviewsBulk,
     deleteReview,
     addStudyLog,
     addErrorEntry,
@@ -50,11 +51,35 @@ export default function RevisoesPage() {
   const [expandedRevSubjects, setExpandedRevSubjects] = useState<Record<string, boolean>>({});
   const [postponeRevId, setPostponeRevId] = useState<string | null>(null);
   const [postponeDate, setPostponeDate] = useState('');
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedRevIds, setSelectedRevIds] = useState<string[]>([]);
+  const [bulkPostponeOpen, setBulkPostponeOpen] = useState(false);
+  const [bulkPostponeDate, setBulkPostponeDate] = useState(() => addDaysISO(todayISO(), 1));
 
   function openPostponeModal(rev: { id: string; due_date: string }) {
     const base = rev.due_date < today ? today : rev.due_date;
     setPostponeRevId(rev.id);
     setPostponeDate(addDaysISO(base, 1));
+  }
+
+  function toggleRevSelected(id: string) {
+    setSelectedRevIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
+
+  function toggleSubjectRevsSelected(revIds: string[]) {
+    if (revIds.length === 0) return;
+    setSelectedRevIds((prev) => {
+      const prevSet = new Set(prev);
+      const allSelected = revIds.every((id) => prevSet.has(id));
+      if (allSelected) {
+        return prev.filter((id) => !revIds.includes(id));
+      }
+      const next = new Set(prev);
+      revIds.forEach((id) => next.add(id));
+      return Array.from(next);
+    });
   }
   const { aiJobs, runAiJob, dismissAiJob, notify } = useGlobal();
 
@@ -377,24 +402,111 @@ ${q.statement}`;
         </p>
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        {[
-          { id: 'today', label: 'Para Hoje & Atrasadas' },
-          { id: 'overdue', label: 'Só Atrasadas' },
-          { id: 'upcoming', label: 'Próximos 7 dias' },
-          { id: 'completed', label: 'Concluídas' },
-        ].map((tab) => (
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-2">
+          {[
+            { id: 'today', label: 'Para Hoje & Atrasadas' },
+            { id: 'overdue', label: 'Só Atrasadas' },
+            { id: 'upcoming', label: 'Próximos 7 dias' },
+            { id: 'completed', label: 'Concluídas' },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => {
+                setFilter(tab.id as typeof filter);
+                setSelectMode(false);
+                setSelectedRevIds([]);
+              }}
+              className={`px-4 py-2 rounded-xl text-xs font-semibold transition ${
+                filter === tab.id ? 'bg-teal-600 text-white shadow-sm' : 'card-surface hover:opacity-85'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {filter !== 'completed' && filtered.some((r) => !r.completed) && (
           <button
-            key={tab.id}
-            onClick={() => setFilter(tab.id as typeof filter)}
-            className={`px-4 py-2 rounded-xl text-xs font-semibold transition ${
-              filter === tab.id ? 'bg-teal-600 text-white shadow-sm' : 'card-surface hover:opacity-85'
+            type="button"
+            onClick={() => {
+              if (selectMode) {
+                setSelectMode(false);
+                setSelectedRevIds([]);
+              } else {
+                setSelectMode(true);
+              }
+            }}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border transition ${
+              selectMode
+                ? 'bg-amber-500/15 border-amber-500/45 text-amber-700 dark:text-amber-300'
+                : 'card-surface border-theme hover:border-teal-500/50 text-muted-theme hover:text-[var(--text-main)]'
             }`}
           >
-            {tab.label}
+            <CheckSquare className="w-3.5 h-3.5" />
+            {selectMode ? 'Sair da seleção' : 'Selecionar p/ adiar'}
           </button>
-        ))}
+        )}
       </div>
+
+      {/* Barra de ação em lote quando em modo seleção */}
+      {selectMode && filter !== 'completed' && (() => {
+        const pendingFilteredIds = filtered.filter((r) => !r.completed).map((r) => r.id);
+        const validSelected = selectedRevIds.filter((id) => pendingFilteredIds.includes(id));
+        const allSelected =
+          pendingFilteredIds.length > 0 && validSelected.length === pendingFilteredIds.length;
+        return (
+          <div className="card-surface rounded-2xl p-3 border border-amber-500/35 bg-amber-500/[0.06] flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() =>
+                  setSelectedRevIds(allSelected ? [] : pendingFilteredIds)
+                }
+                className="px-3 py-1.5 rounded-xl card-surface border border-theme hover:border-teal-500/50 text-xs font-bold inline-flex items-center gap-1.5 transition"
+              >
+                {allSelected ? (
+                  <CheckSquare className="w-3.5 h-3.5 text-teal-600" />
+                ) : (
+                  <Square className="w-3.5 h-3.5 text-muted-theme" />
+                )}
+                {allSelected
+                  ? 'Desmarcar todas'
+                  : `Selecionar todas (${pendingFilteredIds.length})`}
+              </button>
+              <span className="text-xs font-semibold text-muted-theme">
+                {validSelected.length}{' '}
+                {validSelected.length === 1 ? 'revisão selecionada' : 'revisões selecionadas'}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={validSelected.length === 0}
+                onClick={() => {
+                  setBulkPostponeDate(addDaysISO(today, 1));
+                  setBulkPostponeOpen(true);
+                }}
+                className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-40 transition"
+              >
+                <CalendarClock className="w-3.5 h-3.5" />
+                Adiar selecionadas ({validSelected.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectMode(false);
+                  setSelectedRevIds([]);
+                }}
+                className="px-3 py-1.5 rounded-xl subtle-surface text-xs font-semibold"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {reviews.length > 0 && (
         <div className="card-surface rounded-2xl p-3 flex flex-col sm:flex-row gap-2.5">
@@ -464,6 +576,38 @@ ${q.statement}`;
                     className="p-4 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
+                      {selectMode && filter !== 'completed' && (() => {
+                        const subPendingIds = subReviews.filter((r) => !r.completed).map((r) => r.id);
+                        const subAllChecked =
+                          subPendingIds.length > 0 &&
+                          subPendingIds.every((id) => selectedRevIds.includes(id));
+                        const subSomeChecked =
+                          !subAllChecked &&
+                          subPendingIds.some((id) => selectedRevIds.includes(id));
+                        return (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleSubjectRevsSelected(subPendingIds);
+                            }}
+                            title={subAllChecked ? 'Desmarcar toda a matéria' : 'Selecionar toda a matéria'}
+                            className={`p-1 rounded-lg transition shrink-0 ${
+                              subAllChecked
+                                ? 'text-teal-600'
+                                : subSomeChecked
+                                ? 'text-amber-500'
+                                : 'text-muted-theme hover:text-teal-600'
+                            }`}
+                          >
+                            {subAllChecked ? (
+                              <CheckSquare className="w-4 h-4" />
+                            ) : (
+                              <Square className="w-4 h-4" />
+                            )}
+                          </button>
+                        );
+                      })()}
                       <span
                         className="w-3 h-3 rounded-full shrink-0"
                         style={{ backgroundColor: sub?.color || '#0d9488' }}
@@ -511,31 +655,63 @@ ${q.statement}`;
                       {subReviews.map((rev) => {
                         const topic = topics.find((t) => t.id === rev.topic_id);
                         const isOverdue = !rev.completed && rev.due_date < today;
+                        const isSelected = selectedRevIds.includes(rev.id);
                         return (
                           <div
                             key={rev.id}
                             role="button"
                             tabIndex={0}
-                            onClick={() =>
+                            onClick={() => {
+                              if (selectMode && !rev.completed) {
+                                toggleRevSelected(rev.id);
+                                return;
+                              }
                               router.push(
                                 `/p/${profile?.id}/estudos?subject=${encodeURIComponent(rev.subject_id)}&topic=${encodeURIComponent(rev.topic_id)}`
-                              )
-                            }
+                              );
+                            }}
                             onKeyDown={(e) => {
                               if (e.key === 'Enter' || e.key === ' ') {
                                 e.preventDefault();
+                                if (selectMode && !rev.completed) {
+                                  toggleRevSelected(rev.id);
+                                  return;
+                                }
                                 router.push(
                                   `/p/${profile?.id}/estudos?subject=${encodeURIComponent(rev.subject_id)}&topic=${encodeURIComponent(rev.topic_id)}`
                                 );
                               }
                             }}
-                            title="Clique para abrir este tópico no Edital Verticalizado"
-                            className="rounded-xl subtle-surface border border-theme hover:border-teal-500/50 p-3 space-y-2.5 cursor-pointer transition"
+                            title={
+                              selectMode && !rev.completed
+                                ? 'Clique para selecionar ou desmarcar'
+                                : 'Clique para abrir este tópico no Edital Verticalizado'
+                            }
+                            className={`rounded-xl subtle-surface border p-3 space-y-2.5 cursor-pointer transition ${
+                              selectMode && isSelected
+                                ? 'border-teal-500 ring-1 ring-teal-500/40 bg-teal-500/[0.06]'
+                                : 'border-theme hover:border-teal-500/50'
+                            }`}
                           >
                             <div className="flex items-start justify-between gap-2">
-                              <p className="font-semibold text-xs leading-snug text-[var(--text-main)]">
-                                {topic?.title || 'Tópico'}
-                              </p>
+                              <div className="flex items-start gap-2 min-w-0">
+                                {selectMode && !rev.completed && (
+                                  <span
+                                    className={`mt-0.5 shrink-0 ${
+                                      isSelected ? 'text-teal-600' : 'text-muted-theme'
+                                    }`}
+                                  >
+                                    {isSelected ? (
+                                      <CheckSquare className="w-4 h-4" />
+                                    ) : (
+                                      <Square className="w-4 h-4" />
+                                    )}
+                                  </span>
+                                )}
+                                <p className="font-semibold text-xs leading-snug text-[var(--text-main)]">
+                                  {topic?.title || 'Tópico'}
+                                </p>
+                              </div>
                               <span
                                 className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
                                   isOverdue
@@ -595,6 +771,113 @@ ${q.statement}`;
           })()}
         </div>
       )}
+
+      {/* Modal Adiar em Lote (várias ou todas de uma vez) */}
+      {bulkPostponeOpen && (() => {
+        const pendingFilteredIds = new Set(filtered.filter((r) => !r.completed).map((r) => r.id));
+        const targets = reviews.filter(
+          (r) => !r.completed && selectedRevIds.includes(r.id) && pendingFilteredIds.has(r.id)
+        );
+        if (targets.length === 0) return null;
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setBulkPostponeOpen(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="card-surface w-full max-w-md rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl animate-pop-in"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <CalendarClock className="w-4 h-4 text-amber-500 shrink-0" />
+                    <h2 className="font-bold text-base">
+                      Adiar {targets.length} {targets.length === 1 ? 'revisão' : 'revisões'}
+                    </h2>
+                  </div>
+                  <p className="text-xs text-muted-theme mt-1">
+                    As próximas revisões futuras de cada tópico selecionado serão atualizadas automaticamente.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBulkPostponeOpen(false)}
+                  className="p-1.5 rounded-xl subtle-surface text-muted-theme hover:opacity-80 shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Opção rápida: +1 dia para todas selecionadas */}
+              <button
+                type="button"
+                onClick={async () => {
+                  const batch = targets.map((r) => {
+                    const base = r.due_date < today ? today : r.due_date;
+                    return { reviewId: r.id, newDueDate: addDaysISO(base, 1) };
+                  });
+                  setBulkPostponeOpen(false);
+                  setSelectMode(false);
+                  setSelectedRevIds([]);
+                  await postponeReviewsBulk(batch, true);
+                }}
+                className="w-full py-2.5 px-4 rounded-2xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-800 dark:text-amber-200 text-xs font-bold flex items-center justify-between transition"
+              >
+                <span>Adiar todas em +1 dia</span>
+                <span className="font-extrabold">→ {formatDateBR(addDaysISO(today, 1))}</span>
+              </button>
+
+              {/* Opção personalizada: mover todas para uma nova data específica */}
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!bulkPostponeDate) return;
+                  const batch = targets.map((r) => ({
+                    reviewId: r.id,
+                    newDueDate: bulkPostponeDate,
+                  }));
+                  setBulkPostponeOpen(false);
+                  setSelectMode(false);
+                  setSelectedRevIds([]);
+                  await postponeReviewsBulk(batch, true);
+                }}
+                className="space-y-3 pt-2 border-t border-theme"
+              >
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-muted-theme mb-1.5">
+                    Ou mover todas para uma nova data
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={bulkPostponeDate}
+                    onChange={(e) => setBulkPostponeDate(e.target.value)}
+                    className="w-full rounded-xl subtle-surface border border-theme px-3 py-2 text-xs font-semibold"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setBulkPostponeOpen(false)}
+                    className="px-4 py-2 rounded-xl subtle-surface text-xs font-bold"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!bulkPostponeDate}
+                    className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold disabled:opacity-50 transition"
+                  >
+                    Aplicar nova data
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Modal Adiar / Remarcar Revisão */}
       {(() => {

@@ -119,6 +119,10 @@ interface ProfileContextValue {
 
   completeReview: (reviewId: string) => Promise<void>;
   postponeReview: (reviewId: string, newDueDate: string, cascadeFuture?: boolean) => Promise<void>;
+  postponeReviewsBulk: (
+    items: { reviewId: string; newDueDate: string }[],
+    cascadeFuture?: boolean
+  ) => Promise<void>;
   deleteReview: (reviewId: string) => Promise<void>;
   deleteReviewsForTopic: (topicId: string) => Promise<void>;
   addErrorEntry: (
@@ -1416,7 +1420,86 @@ export function ProfileProvider({
     });
   };
 
-    const deleteReview = async (reviewId: string) => {
+    const postponeReviewsBulk = async (
+    items: { reviewId: string; newDueDate: string }[],
+    cascadeFuture = true
+  ) => {
+    if (items.length === 0) return;
+
+    // Agrupa por revisão selecionada; se houver 2 revisões do mesmo tópico selecionadas,
+    // prioriza a de menor interval_days como âncora da cascata para manter o espaçamento coerente.
+    const selectedById = new Map(items.map((it) => [it.reviewId, it.newDueDate]));
+    const selectedRevs = reviews
+      .filter((r) => selectedById.has(r.id) && !r.completed)
+      .sort((a, b) => a.interval_days - b.interval_days);
+    if (selectedRevs.length === 0) return;
+
+    const updatesById = new Map<string, { id: string; prevDate: string; nextDate: string }>();
+    const cascadedTopics = new Set<string>();
+
+    for (const rev of selectedRevs) {
+      if (cascadedTopics.has(rev.topic_id)) continue;
+      const targetDate = selectedById.get(rev.id)!;
+      updatesById.set(rev.id, { id: rev.id, prevDate: rev.due_date, nextDate: targetDate });
+
+      if (cascadeFuture) {
+        cascadedTopics.add(rev.topic_id);
+        const subsequent = reviews.filter(
+          (r) =>
+            r.topic_id === rev.topic_id &&
+            !r.completed &&
+            r.id !== rev.id &&
+            r.interval_days > rev.interval_days
+        );
+        for (const fut of subsequent) {
+          const offsetDays = Math.max(1, fut.interval_days - rev.interval_days);
+          updatesById.set(fut.id, {
+            id: fut.id,
+            prevDate: fut.due_date,
+            nextDate: addDaysISO(targetDate, offsetDays),
+          });
+        }
+      }
+    }
+
+    const updates = Array.from(updatesById.values());
+    if (updates.length === 0) return;
+
+    const nextById = new Map(updates.map((u) => [u.id, u.nextDate]));
+    const prevById = new Map(updates.map((u) => [u.id, u.prevDate]));
+
+    setReviews((prev) =>
+      prev.map((r) => (nextById.has(r.id) ? { ...r, due_date: nextById.get(r.id)! } : r))
+    );
+
+    await withSync(async () => {
+      const supabase = createClient();
+      await Promise.all(
+        updates.map((u) =>
+          supabase.from('spaced_reviews').update({ due_date: u.nextDate }).eq('id', u.id)
+        )
+      );
+      const selectedCount = selectedRevs.length;
+      const extraCount = Math.max(0, updates.length - selectedCount);
+      const msg =
+        extraCount > 0
+          ? `${selectedCount} revisão${selectedCount === 1 ? '' : 'ões'} adiada${selectedCount === 1 ? '' : 's'} (+${extraCount} próxima${extraCount === 1 ? '' : 's'} atualizada${extraCount === 1 ? '' : 's'}).`
+          : `${selectedCount} revisão${selectedCount === 1 ? '' : 'ões'} adiada${selectedCount === 1 ? '' : 's'}.`;
+      notify(msg, 'info', async () => {
+        setReviews((prev) =>
+          prev.map((r) => (prevById.has(r.id) ? { ...r, due_date: prevById.get(r.id)! } : r))
+        );
+        const sb = createClient();
+        await Promise.all(
+          updates.map((u) =>
+            sb.from('spaced_reviews').update({ due_date: u.prevDate }).eq('id', u.id)
+          )
+        );
+      });
+    });
+  };
+
+  const deleteReview = async (reviewId: string) => {
     const deleted = reviews.find((r) => r.id === reviewId);
     setReviews((prev) => prev.filter((r) => r.id !== reviewId));
     await withSync(async () => {
@@ -1891,6 +1974,7 @@ export function ProfileProvider({
         adjustQuestionStatOnDelete,
         completeReview,
         postponeReview,
+        postponeReviewsBulk,
         deleteReview,
         deleteReviewsForTopic,
         addErrorEntry,
