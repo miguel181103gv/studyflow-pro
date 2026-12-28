@@ -63,6 +63,7 @@ import {
   RotateCcw,
   Scale,
   Search,
+  ShieldCheck,
   Sparkles,
   Star,
   StickyNote,
@@ -97,6 +98,20 @@ interface PracticeSessionState {
   savedFlashcards: boolean;
 }
 
+interface VigenciaAuditAlert {
+  id: string;
+  suggestedStatus: EnunciadoStatus;
+  dataStatus: string;
+  reason: string;
+}
+
+interface VigenciaAuditReport {
+  summary: string;
+  okCount: number;
+  totalChecked: number;
+  alerts: VigenciaAuditAlert[];
+}
+
 export default function JurisprudenciaPage() {
   const { profile, subjects, addFlashcards, addErrorEntry } = useProfile();
   const { notify } = useGlobal();
@@ -112,7 +127,11 @@ export default function JurisprudenciaPage() {
   const [items, setItems] = useState<Enunciado[]>([]);
   const [supabaseReady, setSupabaseReady] = useState(false);
   const [leiSecaArticles, setLeiSecaArticles] = useState<LeiSecaRawArticleLike[]>([]);
-  const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [auditingVigencia, setAuditingVigencia] = useState(false);
+  const [auditReport, setAuditReport] = useState<VigenciaAuditReport | null>(null);
+  const [identifyingFormAi, setIdentifyingFormAi] = useState(false);
+  const [identifyingBatchAi, setIdentifyingBatchAi] = useState(false);
   const [openHistoryIds, setOpenHistoryIds] = useState<Record<string, boolean>>({});
   const [visibleCount, setVisibleCount] = useState(25);
 
@@ -1322,18 +1341,285 @@ export default function JurisprudenciaPage() {
     );
   }
 
-  const allCollapsed =
-    filteredItems.length > 0 && filteredItems.every((a) => Boolean(collapsedIds[a.id]));
+  async function handleAuditVigencia() {
+    if (items.length === 0) {
+      notify('Nenhum enunciado cadastrado para verificar.', 'info');
+      return;
+    }
+    setAuditingVigencia(true);
+    try {
+      const payloadItems = items.slice(0, 60).map((it) => ({
+        id: it.id,
+        tribunal: it.tribunal,
+        tipo: it.tipo,
+        numero: it.numero,
+        status: it.status,
+        texto: it.texto.slice(0, 260),
+      }));
+      const res = await fetch('/api/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'audit_jurisprudencia_vigencia',
+          items: payloadItems,
+        }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        data?: {
+          summary?: string;
+          okCount?: number;
+          alerts?: Array<{
+            id?: string;
+            suggestedStatus?: string;
+            dataStatus?: string;
+            reason?: string;
+          }>;
+        };
+      };
+      if (!res.ok || !json.ok || !json.data) {
+        throw new Error(json.error || 'Erro ao verificar vigência.');
+      }
+      const rawAlerts = Array.isArray(json.data.alerts) ? json.data.alerts : [];
+      const validIds = new Set(items.map((i) => i.id));
+      const alerts: VigenciaAuditAlert[] = rawAlerts
+        .filter((a) => a?.id && validIds.has(String(a.id)))
+        .map((a) => ({
+          id: String(a.id),
+          suggestedStatus:
+            a.suggestedStatus === 'cancelada' ||
+            a.suggestedStatus === 'alterada' ||
+            a.suggestedStatus === 'vigente'
+              ? a.suggestedStatus
+              : 'alterada',
+          dataStatus: String(a.dataStatus || '').trim(),
+          reason: String(a.reason || 'Possível alteração/cancelamento — conferir no tribunal.').trim(),
+        }));
 
-  function toggleCollapseAll() {
-    if (allCollapsed) {
-      setCollapsedIds({});
+      setAuditReport({
+        summary: String(
+          json.data.summary ||
+            (alerts.length === 0
+              ? 'Todos os enunciados analisados parecem estar com o status correto!'
+              : `Foram encontrados ${alerts.length} alerta(s) de possível cancelamento ou alteração.`)
+        ),
+        okCount:
+          typeof json.data.okCount === 'number'
+            ? json.data.okCount
+            : Math.max(0, payloadItems.length - alerts.length),
+        totalChecked: payloadItems.length,
+        alerts,
+      });
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Erro ao verificar vigência com DeepSeek.', 'error');
+    } finally {
+      setAuditingVigencia(false);
+    }
+  }
+
+  function handleApplyAuditAlert(alert: VigenciaAuditAlert) {
+    const now = new Date().toISOString();
+    let updatedItem: Enunciado | undefined;
+    const next = items.map((it) => {
+      if (it.id !== alert.id) return it;
+      updatedItem = {
+        ...it,
+        status: alert.suggestedStatus,
+        data_status: alert.dataStatus || it.data_status,
+        updatedAt: now,
+      };
+      return updatedItem;
+    });
+    persist(next, updatedItem ? [updatedItem] : undefined);
+    setAuditReport((prev) =>
+      prev ? { ...prev, alerts: prev.alerts.filter((a) => a.id !== alert.id) } : null
+    );
+    notify('Status atualizado!', 'success');
+  }
+
+  function handleApplyAllAuditAlerts() {
+    if (!auditReport || auditReport.alerts.length === 0) return;
+    const now = new Date().toISOString();
+    const alertMap = new Map(auditReport.alerts.map((a) => [a.id, a]));
+    const changed: Enunciado[] = [];
+    const next = items.map((it) => {
+      const al = alertMap.get(it.id);
+      if (!al) return it;
+      const upd: Enunciado = {
+        ...it,
+        status: al.suggestedStatus,
+        data_status: al.dataStatus || it.data_status,
+        updatedAt: now,
+      };
+      changed.push(upd);
+      return upd;
+    });
+    persist(next, changed);
+    setAuditReport((prev) => (prev ? { ...prev, alerts: [] } : null));
+    notify(`${changed.length} enunciado(s) atualizado(s)!`, 'success');
+  }
+
+  async function handleIdentifySingleWithAi() {
+    const raw = [formEmenta, formTexto].filter(Boolean).join('\n').trim();
+    if (!raw) {
+      notify('Cole primeiro o texto da súmula ou OJ no campo Enunciado para o DeepSeek identificar.', 'error');
+      return;
+    }
+    setIdentifyingFormAi(true);
+    try {
+      const res = await fetch('/api/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'parse_jurisprudencia_ai',
+          rawText: raw,
+          subjectNames: subjects.map((s) => s.name),
+        }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        data?: {
+          items?: Array<{
+            tribunal?: string;
+            tipo?: string;
+            numero?: string;
+            ementa?: string;
+            texto?: string;
+            origem?: string;
+            status?: string;
+            data_status?: string;
+            suggestedSubjectName?: string;
+            artigos_relacionados?: string[];
+          }>;
+        };
+      };
+      if (!res.ok || !json.ok || !Array.isArray(json.data?.items) || json.data.items.length === 0) {
+        throw new Error(json.error || 'Não foi possível identificar os campos.');
+      }
+      const first = json.data.items[0];
+      if (first.tribunal === 'TST' || first.tribunal === 'STF' || first.tribunal === 'STJ') {
+        setFormTribunal(first.tribunal);
+      }
+      if (first.tipo && ENUNCIADO_TIPOS.includes(first.tipo as EnunciadoTipo)) {
+        setFormTipo(first.tipo as EnunciadoTipo);
+      }
+      if (first.numero) setFormNumero(String(first.numero).trim());
+      if (first.ementa) setFormEmenta(String(first.ementa).trim());
+      if (first.texto && String(first.texto).trim().length >= 10) {
+        setFormTexto(String(first.texto).trim());
+      }
+      if (first.origem) setFormOrigem(String(first.origem).trim());
+      if (first.status === 'vigente' || first.status === 'cancelada' || first.status === 'alterada') {
+        setFormStatus(first.status);
+      }
+      if (first.data_status) setFormDataStatus(String(first.data_status).trim());
+      if (first.suggestedSubjectName) setFormMateria(String(first.suggestedSubjectName).trim());
+      if (Array.isArray(first.artigos_relacionados) && first.artigos_relacionados.length > 0) {
+        setFormArtigos(first.artigos_relacionados.filter(Boolean).join(', '));
+      }
+      notify(`Campos identificados com ${aiName}! Confira e clique em Salvar.`, 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Erro ao identificar com IA.', 'error');
+    } finally {
+      setIdentifyingFormAi(false);
+    }
+  }
+
+  async function handleIdentifyBatchWithAi() {
+    if (!batchRawText.trim()) {
+      notify('Cole o texto com as súmulas ou OJs primeiro.', 'error');
+      return;
+    }
+    setIdentifyingBatchAi(true);
+    try {
+      const res = await fetch('/api/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'parse_jurisprudencia_ai',
+          rawText: batchRawText,
+          subjectNames: subjects.map((s) => s.name),
+        }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        data?: {
+          items?: Array<{
+            tribunal?: string;
+            tipo?: string;
+            numero?: string;
+            ementa?: string;
+            texto?: string;
+            status?: string;
+            data_status?: string;
+            suggestedSubjectName?: string;
+            artigos_relacionados?: string[];
+          }>;
+        };
+      };
+      if (!res.ok || !json.ok || !Array.isArray(json.data?.items) || json.data.items.length === 0) {
+        throw new Error(json.error || 'Nenhum enunciado identificado pela IA.');
+      }
+      const drafts: EnunciadoDraft[] = json.data.items
+        .filter((x) => x?.texto && String(x.texto).trim().length > 5)
+        .map((x, idx) => {
+          const tr: Tribunal =
+            x.tribunal === 'TST' || x.tribunal === 'STF' || x.tribunal === 'STJ'
+              ? x.tribunal
+              : batchDefaultTribunal;
+          const tp: EnunciadoTipo = ENUNCIADO_TIPOS.includes(x.tipo as EnunciadoTipo)
+            ? (x.tipo as EnunciadoTipo)
+            : batchDefaultTipo;
+          const st: EnunciadoStatus =
+            x.status === 'cancelada' || x.status === 'alterada' ? x.status : 'vigente';
+          const matchedSub = x.suggestedSubjectName
+            ? subjects.find(
+                (s) => s.name.trim().toLowerCase() === x.suggestedSubjectName!.trim().toLowerCase()
+              )
+            : undefined;
+          const fullText = x.ementa?.trim()
+            ? `${x.ementa.trim()}\n${String(x.texto).trim()}`
+            : String(x.texto).trim();
+          return {
+            tempId: `ai_batch_${idx}_${Date.now()}`,
+            tribunal: tr,
+            tipo: tp,
+            numero: String(x.numero || idx + 1).trim(),
+            texto: fullText,
+            materia: matchedSub?.id || batchDefaultMateria,
+            status: st,
+            statusNeedsConfirm: st !== 'vigente',
+            data_status: x.data_status ? String(x.data_status).trim() : undefined,
+            artigos_relacionados: Array.isArray(x.artigos_relacionados)
+              ? x.artigos_relacionados.filter(Boolean)
+              : [],
+            prioridade: 'normal',
+          };
+        });
+      setBatchPreview(drafts);
+      notify(`${drafts.length} enunciado(s) separados e identificados com ${aiName}!`, 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Erro ao identificar em lote com IA.', 'error');
+    } finally {
+      setIdentifyingBatchAi(false);
+    }
+  }
+
+  const anyExpanded =
+    filteredItems.length > 0 && filteredItems.some((a) => Boolean(expandedIds[a.id]));
+
+  function toggleExpandAll() {
+    if (anyExpanded) {
+      setExpandedIds({});
     } else {
       const next: Record<string, boolean> = {};
       filteredItems.forEach((a) => {
         next[a.id] = true;
       });
-      setCollapsedIds(next);
+      setExpandedIds(next);
     }
   }
 
@@ -1352,6 +1638,22 @@ export default function JurisprudenciaPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {items.length > 0 && (
+            <button
+              type="button"
+              disabled={auditingVigencia}
+              onClick={() => void handleAuditVigencia()}
+              className="px-3.5 py-2.5 rounded-2xl bg-indigo-600/12 border border-indigo-500/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-600/20 text-xs font-bold inline-flex items-center gap-1.5 transition disabled:opacity-50"
+              title={`Verifica com ${aiName} se há súmulas/OJs canceladas, alteradas ou superadas`}
+            >
+              {auditingVigencia ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <ShieldCheck className="w-4 h-4" />
+              )}
+              {auditingVigencia ? 'Verificando...' : `Verificar vigência (${aiName})`}
+            </button>
+          )}
           {leiSecaCandidates.length > 0 && (
             <button
               type="button"
@@ -1452,11 +1754,11 @@ export default function JurisprudenciaPage() {
 
           <button
             type="button"
-            onClick={toggleCollapseAll}
+            onClick={toggleExpandAll}
             className="px-3.5 py-2.5 rounded-2xl subtle-surface border border-theme text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:border-teal-500/40"
           >
-            {allCollapsed ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
-            {allCollapsed ? 'Expandir todos' : 'Recolher todos'}
+            {anyExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+            {anyExpanded ? 'Recolher todos' : 'Expandir todos'}
           </button>
         </div>
 
@@ -1592,9 +1894,21 @@ export default function JurisprudenciaPage() {
           </div>
         </div>
       ) : (
-        <div className="space-y-3.5">
+        <div className="space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
           {filteredItems.slice(0, visibleCount).map((it) => {
-            const collapsed = Boolean(collapsedIds[it.id]);
+            const isExpanded = Boolean(expandedIds[it.id]);
+            const collapsed = !isExpanded;
+            const tribunalAccent =
+              it.status === 'cancelada'
+                ? 'border-l-rose-500'
+                : it.status === 'alterada'
+                ? 'border-l-amber-500'
+                : it.tribunal === 'STF'
+                ? 'border-l-indigo-500'
+                : it.tribunal === 'STJ'
+                ? 'border-l-amber-500'
+                : 'border-l-teal-500';
             const isCanceled = it.status === 'cancelada';
             const isAltered = it.status === 'alterada';
             const subObj = subjectMap.get(it.materia);
@@ -1606,16 +1920,23 @@ export default function JurisprudenciaPage() {
             return (
               <article
                 key={it.id}
-                className={`card-surface rounded-3xl border transition overflow-hidden ${
+                className={`rounded-2xl bg-[var(--bg-card)] border-2 border-l-4 shadow-sm hover:shadow-md transition overflow-hidden flex flex-col ${tribunalAccent} ${
+                  isExpanded ? 'sm:col-span-2 lg:col-span-3 ring-2 ring-teal-500/30' : 'cursor-pointer hover:border-teal-500/60'
+                } ${
                   isCanceled
-                    ? 'border-rose-500/40 opacity-85'
+                    ? 'border-rose-300 dark:border-rose-500/50 opacity-85'
                     : isAltered
-                    ? 'border-amber-500/40'
-                    : 'border-theme'
+                    ? 'border-amber-300 dark:border-amber-500/50'
+                    : 'border-slate-200 dark:border-slate-700/90'
                 }`}
               >
-                {/* Cabeçalho do cartão */}
-                <div className="px-5 py-3.5 flex flex-wrap items-start justify-between gap-2.5 border-b border-theme/60">
+                {/* Cabeçalho do cartão (clicável para expandir/recolher) */}
+                <div
+                  onClick={() =>
+                    setExpandedIds((prev) => ({ ...prev, [it.id]: !prev[it.id] }))
+                  }
+                  className="px-4 py-3 flex items-start justify-between gap-2 border-b border-slate-200/80 dark:border-slate-700/70 bg-slate-50/70 dark:bg-slate-800/40 cursor-pointer"
+                >
                   <div className="space-y-1.5 min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="px-2.5 py-0.5 rounded-lg bg-teal-600/15 text-teal-700 dark:text-teal-300 text-[11px] font-extrabold">
@@ -1687,7 +2008,10 @@ export default function JurisprudenciaPage() {
                   </div>
 
                   {/* Ações rápidas */}
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div
+                    className="flex items-center gap-1 shrink-0"
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     <button
                       type="button"
                       onClick={() => handleToggleFavorite(it.id)}
@@ -1747,7 +2071,7 @@ export default function JurisprudenciaPage() {
                     <button
                       type="button"
                       onClick={() =>
-                        setCollapsedIds((prev) => ({ ...prev, [it.id]: !prev[it.id] }))
+                        setExpandedIds((prev) => ({ ...prev, [it.id]: !prev[it.id] }))
                       }
                       className="p-1.5 rounded-xl subtle-surface border border-theme text-muted-theme hover:text-[var(--text-main)]"
                       title={collapsed ? 'Expandir' : 'Recolher'}
@@ -1761,7 +2085,58 @@ export default function JurisprudenciaPage() {
                   </div>
                 </div>
 
-                {/* Corpo do cartão */}
+                {/* Prévia compacta do quadradinho (quando recolhido) */}
+                {collapsed && (
+                  <div
+                    onClick={() =>
+                      setExpandedIds((prev) => ({ ...prev, [it.id]: true }))
+                    }
+                    className="p-4 flex-1 flex flex-col justify-between gap-2.5 cursor-pointer"
+                  >
+                    <div className="space-y-1.5">
+                      {it.tese ? (
+                        <p className="text-xs font-semibold text-teal-700 dark:text-teal-300 line-clamp-2">
+                          {it.tese}
+                        </p>
+                      ) : it.ementa ? (
+                        <p className="text-[11px] font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300 line-clamp-2">
+                          {it.ementa}
+                        </p>
+                      ) : null}
+                      <p
+                        className={`text-xs text-slate-700 dark:text-slate-300 leading-relaxed line-clamp-3 ${
+                          isCanceled ? 'line-through opacity-65' : ''
+                        }`}
+                      >
+                        {it.texto}
+                      </p>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-700/60 text-[10px] text-muted-theme">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {it.comentario && (
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 font-bold">
+                            Comentário
+                          </span>
+                        )}
+                        {Object.values(it.grifos || {}).some((v) => v && v !== 'none') && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-bold">
+                            Grifado
+                          </span>
+                        )}
+                        {it.artigos_relacionados.length > 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 font-bold">
+                            {it.artigos_relacionados.length} art.
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-bold text-teal-600 dark:text-teal-400 shrink-0">
+                        Expandir ▾
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Corpo completo do cartão (quando expandido) */}
                 {!collapsed && (
                   <div className="p-5 space-y-4">
                     {/* Aviso de cancelada/alterada */}
@@ -2038,6 +2413,7 @@ export default function JurisprudenciaPage() {
             );
           })}
 
+        </div>
           {filteredItems.length > visibleCount && (
             <div className="text-center pt-2">
               <button
@@ -2057,7 +2433,7 @@ export default function JurisprudenciaPage() {
       {/* ===================================================================== */}
       {showMigrationModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="glass-card border border-theme rounded-3xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+          <div className="bg-white dark:bg-[#0f172a] text-slate-900 dark:text-slate-100 border-2 border-slate-200 dark:border-slate-700 rounded-3xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
             <div className="px-5 py-4 border-b border-theme flex items-start justify-between gap-3">
               <div>
                 <h2 className="text-base font-extrabold flex items-center gap-2">
@@ -2230,7 +2606,7 @@ export default function JurisprudenciaPage() {
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
           <form
             onSubmit={handleSaveSingle}
-            className="glass-card border border-theme rounded-3xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl"
+            className="bg-white dark:bg-[#0f172a] text-slate-900 dark:text-slate-100 border-2 border-slate-200 dark:border-slate-700 rounded-3xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl"
           >
             <div className="px-5 py-4 border-b border-theme flex items-center justify-between gap-2">
               <h2 className="text-base font-extrabold">
@@ -2246,6 +2622,31 @@ export default function JurisprudenciaPage() {
             </div>
 
             <div className="p-5 overflow-y-auto space-y-4 flex-1 text-xs">
+              {/* Identificação automática com DeepSeek */}
+              <div className="rounded-2xl border border-teal-500/35 bg-teal-500/10 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="text-[11px]">
+                  <p className="font-extrabold text-teal-700 dark:text-teal-300">
+                    Cole o texto da súmula/OJ no campo Enunciado e clique ao lado:
+                  </p>
+                  <p className="text-muted-theme">
+                    O {aiName} identifica e preenche automaticamente tribunal, tipo, número, ementa, status e artigos sem alterar o texto literal.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={identifyingFormAi}
+                  onClick={() => void handleIdentifySingleWithAi()}
+                  className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                >
+                  {identifyingFormAi ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5" />
+                  )}
+                  {identifyingFormAi ? 'Identificando...' : `Identificar com ${aiName}`}
+                </button>
+              </div>
+
               {/* Linha 1: Tribunal, Tipo, Número, Status */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 <div>
@@ -2612,7 +3013,7 @@ export default function JurisprudenciaPage() {
       {/* ===================================================================== */}
       {showBatchModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="glass-card border border-theme rounded-3xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
+          <div className="bg-white dark:bg-[#0f172a] text-slate-900 dark:text-slate-100 border-2 border-slate-200 dark:border-slate-700 rounded-3xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
             <div className="px-5 py-4 border-b border-theme flex items-center justify-between gap-2">
               <h2 className="text-base font-extrabold flex items-center gap-2">
                 <Upload className="w-5 h-5 text-teal-500" />
@@ -2690,7 +3091,20 @@ export default function JurisprudenciaPage() {
                   onClick={handleGenerateBatchPreview}
                   className="px-4 py-2 rounded-xl bg-teal-600/15 border border-teal-500/40 text-teal-700 dark:text-teal-300 font-bold"
                 >
-                  Detectar enunciados do texto colado
+                  Detectar rápido (local)
+                </button>
+                <button
+                  type="button"
+                  disabled={identifyingBatchAi}
+                  onClick={() => void handleIdentifyBatchWithAi()}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {identifyingBatchAi ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5" />
+                  )}
+                  {identifyingBatchAi ? 'Identificando...' : `Identificar com ${aiName}`}
                 </button>
               </div>
 
@@ -2761,7 +3175,7 @@ export default function JurisprudenciaPage() {
       {/* ===================================================================== */}
       {practiceSession && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="glass-card border border-theme rounded-3xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+          <div className="bg-white dark:bg-[#0f172a] text-slate-900 dark:text-slate-100 border-2 border-slate-200 dark:border-slate-700 rounded-3xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
             <div className="px-5 py-4 border-b border-theme flex items-center justify-between gap-2">
               <div>
                 <h2 className="text-base font-extrabold flex items-center gap-2">
@@ -2884,6 +3298,147 @@ export default function JurisprudenciaPage() {
                 className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold"
               >
                 Concluir prática
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* MODAL: RELATÓRIO DE VIGÊNCIA (DEEPSEEK)                               */}
+      {/* ===================================================================== */}
+      {auditReport && (
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white dark:bg-[#0f172a] text-slate-900 dark:text-slate-100 border-2 border-slate-200 dark:border-slate-700 rounded-3xl w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-700 flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-extrabold flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-indigo-500" />
+                  Verificação de Vigência ({aiName})
+                </h2>
+                <p className="text-xs text-muted-theme mt-0.5">{auditReport.summary}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAuditReport(null)}
+                className="p-1.5 rounded-xl subtle-surface text-muted-theme"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4 flex-1 text-xs">
+              <div className="grid grid-cols-3 gap-2.5">
+                <div className="rounded-2xl subtle-surface border border-theme p-3 text-center">
+                  <p className="text-[10px] font-bold uppercase text-muted-theme">Analisados</p>
+                  <p className="text-lg font-extrabold">{auditReport.totalChecked}</p>
+                </div>
+                <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/30 p-3 text-center">
+                  <p className="text-[10px] font-bold uppercase text-emerald-600 dark:text-emerald-400">
+                    Tudo certo
+                  </p>
+                  <p className="text-lg font-extrabold text-emerald-600 dark:text-emerald-400">
+                    {auditReport.okCount}
+                  </p>
+                </div>
+                <div className="rounded-2xl bg-amber-500/10 border border-amber-500/30 p-3 text-center">
+                  <p className="text-[10px] font-bold uppercase text-amber-600 dark:text-amber-400">
+                    Alertas
+                  </p>
+                  <p className="text-lg font-extrabold text-amber-600 dark:text-amber-400">
+                    {auditReport.alerts.length}
+                  </p>
+                </div>
+              </div>
+
+              {auditReport.alerts.length === 0 ? (
+                <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/30 p-5 text-center space-y-1">
+                  <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto" />
+                  <p className="font-bold text-sm text-emerald-700 dark:text-emerald-300">
+                    Nenhuma inconsistência encontrada!
+                  </p>
+                  <p className="text-xs text-muted-theme">
+                    Todos os enunciados verificados parecem estar com a vigência correta.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {auditReport.alerts.map((al) => {
+                    const target = items.find((i) => i.id === al.id);
+                    if (!target) return null;
+                    return (
+                      <div
+                        key={al.id}
+                        className="rounded-2xl subtle-surface border border-amber-500/40 p-3.5 space-y-2"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-extrabold text-sm">
+                              {formatEnunciadoTitle(target)}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-slate-500/15 text-[10px] font-bold">
+                              Atual: {target.status}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300 text-[10px] font-extrabold uppercase">
+                              Sugerido: {al.suggestedStatus}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setAuditReport((prev) =>
+                                  prev
+                                    ? { ...prev, alerts: prev.alerts.filter((a) => a.id !== al.id) }
+                                    : null
+                                )
+                              }
+                              className="px-2.5 py-1 rounded-lg subtle-surface border border-theme text-[11px] font-bold"
+                            >
+                              Manter
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleApplyAuditAlert(al)}
+                              className="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-extrabold"
+                            >
+                              Atualizar status
+                            </button>
+                          </div>
+                        </div>
+                        <p className="text-xs leading-relaxed text-[var(--text-main)]/90">
+                          {al.reason}
+                        </p>
+                        {al.dataStatus && (
+                          <p className="text-[11px] text-muted-theme font-semibold">
+                            Referência/Data: {al.dataStatus}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
+              {auditReport.alerts.length > 1 ? (
+                <button
+                  type="button"
+                  onClick={handleApplyAllAuditAlerts}
+                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold"
+                >
+                  Atualizar todos ({auditReport.alerts.length})
+                </button>
+              ) : (
+                <span />
+              )}
+              <button
+                type="button"
+                onClick={() => setAuditReport(null)}
+                className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold"
+              >
+                Fechar
               </button>
             </div>
           </div>

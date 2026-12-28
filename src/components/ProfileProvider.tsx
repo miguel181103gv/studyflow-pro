@@ -7,6 +7,7 @@ import {
   mergeAgendaFromCloud,
   mergeGeneratedSimuladosFromCloud,
   mergeJurisprudenciaFromCloud,
+  mergeRedacoesFromCloud,
   mergeLeiSecaFromCloud,
   mergeQuestionsFromCloud,
   mergeStandbySubjectsFromCloud,
@@ -601,12 +602,14 @@ export function ProfileProvider({
     const standbySyncRow = allReports.find((r) => String(r.period_type) === '__SYNC_STANDBY__');
     const partialSyncRow = allReports.find((r) => String(r.period_type) === '__SYNC_PARTIAL_TOPICS__');
     const jurisSyncRow = allReports.find((r) => String(r.period_type) === '__SYNC_JURISPRUDENCIA__');
+    const redacoesSyncRow = allReports.find((r) => String(r.period_type) === '__SYNC_REDACOES__');
     mergeTopicNotesFromCloud(user.id, profileId, notesSyncRow?.content_markdown);
     mergeQuestionsFromCloud(user.id, profileId, questionsSyncRow?.content_markdown);
     mergeLeiSecaFromCloud(user.id, profileId, leiSecaSyncRow?.content_markdown);
     mergeAgendaFromCloud(user.id, profileId, agendaSyncRow?.content_markdown);
     mergeGeneratedSimuladosFromCloud(user.id, profileId, simGenSyncRow?.content_markdown);
     mergeJurisprudenciaFromCloud(user.id, profileId, jurisSyncRow?.content_markdown);
+    mergeRedacoesFromCloud(user.id, profileId, redacoesSyncRow?.content_markdown);
     const mergedStandby = mergeStandbySubjectsFromCloud(
       user.id,
       profileId,

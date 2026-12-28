@@ -125,6 +125,12 @@ interface AgendaStore {
 }
 
 const DAY_LABELS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+const SPECIAL_REDACAO_ID = '__agenda_redacao__';
+const SPECIAL_REDACAO_SUBJECT = {
+  id: SPECIAL_REDACAO_ID,
+  name: 'Redação',
+  color: '#e11d48',
+};
 const DAY_FULL = [
   'Domingo',
   'Segunda-feira',
@@ -356,9 +362,54 @@ export default function AgendaPage() {
     saveStore({ ...store, plans: nextPlans });
   }
 
+  const agendaSubjects = useMemo(() => {
+    const hasRedacao = subjects.some(
+      (s) =>
+        s.name
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .trim()
+          .toLowerCase() === 'redacao'
+    );
+    const base = subjects.map((s) => ({ id: s.id, name: s.name, color: s.color }));
+    if (!hasRedacao) {
+      base.push(SPECIAL_REDACAO_SUBJECT);
+    }
+    return base;
+  }, [subjects]);
+
+  const findAgendaSubject = (id: string) => {
+    const found = subjects.find((s) => s.id === id);
+    if (found) return { id: found.id, name: found.name, color: found.color };
+    if (id === SPECIAL_REDACAO_ID) return SPECIAL_REDACAO_SUBJECT;
+    return undefined;
+  };
+
+  const hasSavedCustomTemplate = useMemo(() => {
+    const tpl = activePlan?.customWeeklyTemplate;
+    if (!tpl) return false;
+    return Object.values(tpl).some((arr) => Array.isArray(arr) && arr.length > 0);
+  }, [activePlan?.customWeeklyTemplate]);
+
+  function activateCustomAgendaModel() {
+    if (!activePlan || !hasSavedCustomTemplate) return;
+    updateActivePlan((p) => ({
+      ...p,
+      useCustomTemplate: true,
+      followCycle: false,
+      movedOverrides: {},
+      skippedSubjectsByDate: {},
+      pinnedSubjectsByDate: {},
+      extraSlotsByDate: {},
+      blockOrderByDay: {},
+    }));
+    setShowModelEditor(false);
+    notify('Agenda alternada para a sua versão Personalizada!', 'success');
+  }
+
   function openModelEditor() {
     if (!activePlan) return;
-    const validIds = new Set(subjects.map((s) => s.id));
+    const validIds = new Set(agendaSubjects.map((s) => s.id));
     const base: Record<number, string[]> = { 0: [], 1: [], 2: [], 3: [], 4: [], 5: [], 6: [] };
     if (activePlan.customWeeklyTemplate) {
       for (let d = 0; d <= 6; d++) {
@@ -433,6 +484,10 @@ export default function AgendaPage() {
       useCustomTemplate: true,
       customWeeklyTemplate: cleaned,
       movedOverrides: {},
+      skippedSubjectsByDate: {},
+      pinnedSubjectsByDate: {},
+      extraSlotsByDate: {},
+      blockOrderByDay: {},
     }));
     setShowModelEditor(false);
     notify('Modelo semanal salvo e replicado para toda a agenda! Você pode editar ou voltar ao normal quando quiser.', 'success');
@@ -446,7 +501,7 @@ export default function AgendaPage() {
       movedOverrides: {},
     }));
     setShowModelEditor(false);
-    notify('Agenda restaurada para o modelo automático normal!', 'success');
+    notify('Agenda alternada para o modo normal! Seu modelo personalizado continua salvo para voltar quando quiser.', 'success');
   }
 
   async function selectPlan(plan: StudyPlan) {
@@ -729,7 +784,7 @@ export default function AgendaPage() {
         const used = usedLogs[key] || 0;
         if (used >= list.length) continue;
         const [isoDate, subId] = key.split('__');
-        const sub = subjects.find((s) => s.id === subId);
+        const sub = findAgendaSubject(subId);
         if (!sub) continue;
         const log = list[0];
         const extraId = `extra-day-${isoDate}-${subId}`;
@@ -765,54 +820,29 @@ export default function AgendaPage() {
     if (activePlan.useCustomTemplate && activePlan.customWeeklyTemplate) {
       const tpl = activePlan.customWeeklyTemplate;
       const defaultMin = roundToHalfHour(activePlan.blockMinutes || 90);
-      const totalDays = Math.max(84, daysBetween(genStart, today) + 60);
+      const weekAnchor = startOfWeekMonday(today);
+      const effectiveStart = genStart < weekAnchor ? genStart : weekAnchor;
+      const totalDays = Math.max(140, daysBetween(effectiveStart, today) + 120);
 
       for (let dayOffset = 0; dayOffset < totalDays; dayOffset++) {
-        const iso = addDaysISO(genStart, dayOffset);
+        const iso = addDaysISO(effectiveStart, dayOffset);
         const dow = parseISO(iso).getDay();
         const daySubIds = tpl[dow] || [];
-        const skippedForDay = new Set(activePlan.skippedSubjectsByDate?.[iso] || []);
-        const pinnedIds = activePlan.pinnedSubjectsByDate?.[iso] || [];
 
         daySubIds.forEach((subId, idx) => {
-          if (skippedForDay.has(subId)) return;
-          const sub = subjects.find((s) => s.id === subId);
+          const sub = findAgendaSubject(subId);
           if (!sub) return;
           const id = `${activePlan.id}-tpl-${iso}-${idx}`;
-          const finalDate = overrides[id] || iso;
-          const syncInfo = resolveCycleSync(id, finalDate, sub.id);
+          const syncInfo = resolveCycleSync(id, iso, sub.id);
           out.push({
             id,
-            date: finalDate,
+            date: iso,
             subjectId: sub.id,
             name: sub.name,
             color: sub.color,
             minutes: syncInfo.loggedMinutes ?? defaultMin,
             done: syncInfo.done,
-            overdue: !syncInfo.done && finalDate < today,
-            loggedMinutes: syncInfo.loggedMinutes,
-            loggedTopics: syncInfo.loggedTopics,
-            loggedQuestions: syncInfo.loggedQuestions,
-            loggedStopPoint: syncInfo.loggedStopPoint,
-            loggedMethod: syncInfo.loggedMethod,
-          });
-        });
-
-        pinnedIds.forEach((pinId, pIdx) => {
-          const pinSub = subjects.find((s) => s.id === pinId);
-          if (!pinSub) return;
-          const id = `${activePlan.id}-pin-${iso}-${pIdx}`;
-          const finalDate = overrides[id] || iso;
-          const syncInfo = resolveCycleSync(id, finalDate, pinSub.id);
-          out.push({
-            id,
-            date: finalDate,
-            subjectId: pinSub.id,
-            name: pinSub.name,
-            color: pinSub.color,
-            minutes: syncInfo.loggedMinutes ?? defaultMin,
-            done: syncInfo.done,
-            overdue: !syncInfo.done && finalDate < today,
+            overdue: !syncInfo.done && iso < today,
             loggedMinutes: syncInfo.loggedMinutes,
             loggedTopics: syncInfo.loggedTopics,
             loggedQuestions: syncInfo.loggedQuestions,
@@ -928,7 +958,7 @@ export default function AgendaPage() {
 
         // Emite as matérias escolhidas explicitamente via "+ Mat." com ID próprio (nunca colide com overrides nem é ignorada)
         pinnedIds.forEach((pinId, pIdx) => {
-          const pinSub = subjects.find((s) => s.id === pinId);
+          const pinSub = findAgendaSubject(pinId);
           if (!pinSub) return;
           const id = `${activePlan.id}-pin-${iso}-${pIdx}`;
           const finalDate = overrides[id] || iso;
@@ -1021,7 +1051,7 @@ export default function AgendaPage() {
         });
       }
       pinnedIdsFixed.forEach((pinId, pIdx) => {
-        const pinSub = subjects.find((s) => s.id === pinId);
+        const pinSub = findAgendaSubject(pinId);
         if (!pinSub) return;
         const id = `${activePlan.id}-pin-${iso}-${pIdx}`;
         const finalDate = overrides[id] || iso;
@@ -1297,6 +1327,27 @@ export default function AgendaPage() {
   function addSpecificSubjectToDay(iso: string, subjectId: string, subjectName: string) {
     if (!activePlan) return;
     const snapshot: StudyPlan = JSON.parse(JSON.stringify(activePlan));
+    if (activePlan.useCustomTemplate && activePlan.customWeeklyTemplate) {
+      const dow = parseISO(iso).getDay();
+      updateActivePlan((p) => {
+        const prevTpl = p.customWeeklyTemplate || {};
+        return {
+          ...p,
+          customWeeklyTemplate: {
+            ...prevTpl,
+            [dow]: [...(prevTpl[dow] || []), subjectId],
+          },
+          movedOverrides: {},
+        };
+      });
+      setAddSubjectDateIso(null);
+      notify(
+        `"${subjectName}" adicionada em ${DAY_FULL[dow]} e replicada para todas as semanas!`,
+        'success',
+        () => updateActivePlan(() => snapshot)
+      );
+      return;
+    }
     updateActivePlan((p) => {
       const prevPinned = p.pinnedSubjectsByDate?.[iso] || [];
       const nextPinned = {
@@ -1324,9 +1375,38 @@ export default function AgendaPage() {
   }
 
   function removeBlockFromDay(block: ScheduledBlock) {
-    if (!activePlan || block.id.startsWith('extra-log-')) return;
+    if (!activePlan || block.id.startsWith('extra-log-') || block.id.startsWith('extra-day-')) return;
     const iso = block.date;
     const snapshot: StudyPlan = JSON.parse(JSON.stringify(activePlan));
+    if (activePlan.useCustomTemplate && activePlan.customWeeklyTemplate) {
+      const dow = parseISO(iso).getDay();
+      const idxMatch = block.id.match(/-tpl-\d{4}-\d{2}-\d{2}-(\d+)$/);
+      const explicitIdx = idxMatch ? Number(idxMatch[1]) : -1;
+      updateActivePlan((p) => {
+        const prevTpl = p.customWeeklyTemplate || {};
+        const arr = [...(prevTpl[dow] || [])];
+        if (explicitIdx >= 0 && explicitIdx < arr.length && arr[explicitIdx] === block.subjectId) {
+          arr.splice(explicitIdx, 1);
+        } else {
+          const fallbackIdx = arr.indexOf(block.subjectId);
+          if (fallbackIdx !== -1) arr.splice(fallbackIdx, 1);
+        }
+        return {
+          ...p,
+          customWeeklyTemplate: {
+            ...prevTpl,
+            [dow]: arr,
+          },
+          movedOverrides: {},
+        };
+      });
+      notify(
+        `"${block.name}" removida de ${DAY_FULL[dow]} e atualizada nas próximas semanas!`,
+        'success',
+        () => updateActivePlan(() => snapshot)
+      );
+      return;
+    }
     // Se o bloco foi adicionado manualmente via "+ Mat." (-pin-), remove direto de pinnedSubjectsByDate
     if (block.id.includes('-pin-')) {
       updateActivePlan((p) => {
@@ -1443,14 +1523,36 @@ export default function AgendaPage() {
 
   function reorderDayBlock(iso: string, fromId: string, toId: string) {
     if (!activePlan || fromId === toId) return;
-    const dayIds = scheduledBlocks.filter((b) => b.date === iso).map((b) => b.id);
+    const dayBlocks = scheduledBlocks.filter((b) => b.date === iso);
+    const dayIds = dayBlocks.map((b) => b.id);
     const fromIdx = dayIds.indexOf(fromId);
     const toIdx = dayIds.indexOf(toId);
     if (fromIdx === -1 || toIdx === -1) return;
+    const snapshot: StudyPlan = JSON.parse(JSON.stringify(activePlan));
+
+    if (activePlan.useCustomTemplate && activePlan.customWeeklyTemplate) {
+      const dow = parseISO(iso).getDay();
+      updateActivePlan((p) => {
+        const prevTpl = p.customWeeklyTemplate || {};
+        const arr = [...(prevTpl[dow] || [])];
+        if (fromIdx < arr.length && toIdx < arr.length) {
+          const [movedSub] = arr.splice(fromIdx, 1);
+          arr.splice(toIdx, 0, movedSub);
+        }
+        return {
+          ...p,
+          customWeeklyTemplate: { ...prevTpl, [dow]: arr },
+        };
+      });
+      notify(`Ordem de ${DAY_FULL[dow]} atualizada e replicada!`, 'success', () =>
+        updateActivePlan(() => snapshot)
+      );
+      return;
+    }
+
     const nextIds = [...dayIds];
     const [moved] = nextIds.splice(fromIdx, 1);
     nextIds.splice(toIdx, 0, moved);
-    const snapshot: StudyPlan = JSON.parse(JSON.stringify(activePlan));
     updateActivePlan((p) => ({
       ...p,
       blockOrderByDay: { ...(p.blockOrderByDay || {}), [iso]: nextIds },
@@ -1464,6 +1566,24 @@ export default function AgendaPage() {
     const idx = dayIds.indexOf(blockId);
     const targetIdx = idx + dir;
     if (idx === -1 || targetIdx < 0 || targetIdx >= dayIds.length) return;
+
+    if (activePlan.useCustomTemplate && activePlan.customWeeklyTemplate) {
+      const dow = parseISO(iso).getDay();
+      updateActivePlan((p) => {
+        const prevTpl = p.customWeeklyTemplate || {};
+        const arr = [...(prevTpl[dow] || [])];
+        if (idx < arr.length && targetIdx < arr.length) {
+          const [movedSub] = arr.splice(idx, 1);
+          arr.splice(targetIdx, 0, movedSub);
+        }
+        return {
+          ...p,
+          customWeeklyTemplate: { ...prevTpl, [dow]: arr },
+        };
+      });
+      return;
+    }
+
     const nextIds = [...dayIds];
     const [moved] = nextIds.splice(idx, 1);
     nextIds.splice(targetIdx, 0, moved);
@@ -1476,6 +1596,44 @@ export default function AgendaPage() {
   function moveBlockToDate(block: ScheduledBlock, targetDate: string, keepTogether = false) {
     if (!activePlan || !targetDate) return;
     const snapshot: StudyPlan = JSON.parse(JSON.stringify(activePlan));
+
+    if (activePlan.useCustomTemplate && activePlan.customWeeklyTemplate) {
+      const fromDow = parseISO(block.date).getDay();
+      const targetDow = parseISO(targetDate).getDay();
+      if (fromDow === targetDow) {
+        setMoveTargetBlock(null);
+        return;
+      }
+      const idxMatch = block.id.match(/-tpl-\d{4}-\d{2}-\d{2}-(\d+)$/);
+      const explicitIdx = idxMatch ? Number(idxMatch[1]) : -1;
+      updateActivePlan((p) => {
+        const prevTpl = p.customWeeklyTemplate || {};
+        const fromArr = [...(prevTpl[fromDow] || [])];
+        if (explicitIdx >= 0 && explicitIdx < fromArr.length && fromArr[explicitIdx] === block.subjectId) {
+          fromArr.splice(explicitIdx, 1);
+        } else {
+          const fallbackIdx = fromArr.indexOf(block.subjectId);
+          if (fallbackIdx !== -1) fromArr.splice(fallbackIdx, 1);
+        }
+        const toArr = [...(prevTpl[targetDow] || []), block.subjectId];
+        return {
+          ...p,
+          customWeeklyTemplate: {
+            ...prevTpl,
+            [fromDow]: fromArr,
+            [targetDow]: toArr,
+          },
+          movedOverrides: {},
+        };
+      });
+      setMoveTargetBlock(null);
+      notify(
+        `"${block.name}" movida para ${DAY_FULL[targetDow]} e replicada para todas as semanas (sem alterar suas outras matérias)!`,
+        'success',
+        () => updateActivePlan(() => snapshot)
+      );
+      return;
+    }
     const nextOverrides: Record<string, string> = {
       ...(activePlan.movedOverrides || {}),
       [block.id]: targetDate,
@@ -2268,17 +2426,27 @@ export default function AgendaPage() {
                       ? 'Modelo Personalizado (Editar)'
                       : 'Alterar Modelo'}
                   </button>
-                  {activePlan.useCustomTemplate && (
+                  {activePlan.useCustomTemplate ? (
                     <button
                       type="button"
                       onClick={restoreNormalAgendaModel}
                       className="px-3 py-1.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-1.5 border border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 transition"
-                      title="Desativa o modelo personalizado e volta para a agenda automática normal"
+                      title="Alterna para a agenda automática normal (seu modelo personalizado continua salvo)"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
                       Voltar ao normal
                     </button>
-                  )}
+                  ) : hasSavedCustomTemplate ? (
+                    <button
+                      type="button"
+                      onClick={activateCustomAgendaModel}
+                      className="px-3 py-1.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-1.5 border border-violet-500/45 bg-violet-600/15 text-violet-700 dark:text-violet-300 hover:bg-violet-600/25 transition"
+                      title="Alterna de volta para a sua agenda personalizada salva"
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5" />
+                      Usar Personalizada
+                    </button>
+                  ) : null}
                   {todayPendingBlocks.length > 0 && (
                     <button
                       type="button"
@@ -3337,7 +3505,9 @@ export default function AgendaPage() {
                   Adicionar matéria em {formatDateBR(addSubjectDateIso).slice(0, 5)}
                 </h3>
                 <p className="text-xs text-muted-theme">
-                  Escolha qual matéria colocar neste dia (o restante da agenda reorganiza automaticamente).
+                  {activePlan?.useCustomTemplate
+                    ? 'Escolha qual matéria (ou Redação) colocar neste dia da semana — salva no seu Modelo Personalizado e replica para as próximas semanas.'
+                    : 'Escolha qual matéria (ou Redação) colocar neste dia.'}
                 </p>
               </div>
               <button
@@ -3349,21 +3519,23 @@ export default function AgendaPage() {
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                const targetIso = addSubjectDateIso;
-                setAddSubjectDateIso(null);
-                adjustDayExtraSlot(targetIso, 1);
-              }}
-              className="w-full px-4 py-3 rounded-2xl bg-teal-600/12 hover:bg-teal-600 text-teal-800 dark:text-teal-200 hover:text-white border border-teal-500/30 text-xs font-bold text-left transition flex items-center justify-between"
-            >
-              <span>⚡ Próxima matéria do ciclo automaticamente</span>
-              <span className="text-[10px] opacity-80">Automático</span>
-            </button>
+            {!activePlan?.useCustomTemplate && (
+              <button
+                type="button"
+                onClick={() => {
+                  const targetIso = addSubjectDateIso;
+                  setAddSubjectDateIso(null);
+                  adjustDayExtraSlot(targetIso, 1);
+                }}
+                className="w-full px-4 py-3 rounded-2xl bg-teal-600/12 hover:bg-teal-600 text-teal-800 dark:text-teal-200 hover:text-white border border-teal-500/30 text-xs font-bold text-left transition flex items-center justify-between"
+              >
+                <span>⚡ Próxima matéria do ciclo automaticamente</span>
+                <span className="text-[10px] opacity-80">Automático</span>
+              </button>
+            )}
 
             <div className="space-y-1.5 overflow-y-auto pr-1 flex-1">
-              {subjects.map((sub) => (
+              {agendaSubjects.map((sub) => (
                 <button
                   key={sub.id}
                   type="button"
@@ -3374,7 +3546,9 @@ export default function AgendaPage() {
                     className="w-2.5 h-2.5 rounded-full shrink-0"
                     style={{ backgroundColor: sub.color }}
                   />
-                  <span className="truncate flex-1">{sub.name}</span>
+                  <span className="truncate flex-1">
+                    {sub.id === SPECIAL_REDACAO_ID ? '✍️ Redação' : sub.name}
+                  </span>
                   <span className="text-[10px] text-teal-600 dark:text-teal-400 font-bold shrink-0">
                     + Adicionar
                   </span>
@@ -3752,7 +3926,7 @@ export default function AgendaPage() {
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {subjects.map((sub) => (
+                  {agendaSubjects.map((sub) => (
                     <div
                       key={sub.id}
                       draggable
@@ -3772,10 +3946,12 @@ export default function AgendaPage() {
                         className="w-2.5 h-2.5 rounded-full shrink-0"
                         style={{ backgroundColor: sub.color }}
                       />
-                      <span className="truncate max-w-[200px]">{sub.name}</span>
+                      <span className="truncate max-w-[200px]">
+                        {sub.id === SPECIAL_REDACAO_ID ? '✍️ Redação' : sub.name}
+                      </span>
                     </div>
                   ))}
-                  {subjects.length === 0 && (
+                  {agendaSubjects.length === 0 && (
                     <span className="text-xs text-muted-theme">
                       Nenhuma matéria cadastrada ainda neste perfil.
                     </span>
@@ -3822,7 +3998,7 @@ export default function AgendaPage() {
                           </div>
                         )}
                         {items.map((subId, idx) => {
-                          const sub = subjects.find((s) => s.id === subId);
+                          const sub = findAgendaSubject(subId);
                           if (!sub) return null;
                           return (
                             <div
@@ -3893,9 +4069,9 @@ export default function AgendaPage() {
                           className="w-full text-[11px] rounded-lg border border-theme subtle-surface px-2 py-1.5 text-muted-theme focus:outline-none focus:border-violet-500"
                         >
                           <option value="">+ Adicionar matéria...</option>
-                          {subjects.map((sub) => (
+                          {agendaSubjects.map((sub) => (
                             <option key={sub.id} value={sub.id}>
-                              {sub.name}
+                              {sub.id === SPECIAL_REDACAO_ID ? '✍️ Redação' : sub.name}
                             </option>
                           ))}
                         </select>

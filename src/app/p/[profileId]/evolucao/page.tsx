@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CLOUD_SYNC_EVENT } from '@/lib/cloudSync';
 import type { Enunciado } from '@/lib/jurisprudenciaParser';
+import { computeRedacaoStats, loadRedacoesLocal, type RedacaoItem } from '@/lib/redacaoSync';
 import { useProfile } from '@/components/ProfileProvider';
 import {
   addDaysISO,
@@ -73,6 +74,7 @@ function getSundayOfWeekISO(baseISO: string): string {
 export default function EvolucaoPage() {
   const { profile, subjects, topics, studyLogs, errors } = useProfile();
   const [jurisItems, setJurisItems] = useState<Enunciado[]>([]);
+  const [redacoesItems, setRedacoesItems] = useState<RedacaoItem[]>([]);
 
   useEffect(() => {
     const key = `sf_jurisprudencia_${profile?.id || 'default'}`;
@@ -81,6 +83,7 @@ export default function EvolucaoPage() {
         const raw = localStorage.getItem(key);
         const parsed: unknown = raw ? JSON.parse(raw) : [];
         setJurisItems(Array.isArray(parsed) ? (parsed as Enunciado[]) : []);
+        setRedacoesItems(loadRedacoesLocal(profile?.id || ''));
       } catch {
         setJurisItems([]);
       }
@@ -89,6 +92,8 @@ export default function EvolucaoPage() {
     window.addEventListener(CLOUD_SYNC_EVENT, loadJuris);
     return () => window.removeEventListener(CLOUD_SYNC_EVENT, loadJuris);
   }, [profile?.id]);
+
+  const redacaoStats = useMemo(() => computeRedacaoStats(redacoesItems), [redacoesItems]);
 
   const jurisProgress = useMemo(() => {
     const active = jurisItems.filter((i) => i.status !== 'cancelada');
@@ -1129,6 +1134,106 @@ export default function EvolucaoPage() {
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Estatísticas de Redações (Total, Nota Média e Média por Critério) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="card-surface rounded-3xl p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-bold text-sm">Redações — Resumo Geral</h3>
+            <span className="text-[11px] font-bold text-rose-500">
+              {redacaoStats.total} {redacaoStats.total === 1 ? 'redação feita' : 'redações feitas'}
+            </span>
+          </div>
+          {redacaoStats.total === 0 ? (
+            <p className="text-xs text-muted-theme">
+              Nenhuma redação cadastrada na aba Redações ainda.
+            </p>
+          ) : (
+            <div className="grid grid-cols-3 gap-3">
+              <div className="rounded-2xl subtle-surface p-3.5 text-center">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-muted-theme">
+                  Feitas
+                </p>
+                <p className="text-2xl font-extrabold mt-1">{redacaoStats.total}</p>
+                <p className="text-[10px] text-muted-theme">
+                  {redacaoStats.corrigidas} avaliadas
+                </p>
+              </div>
+              <div className="rounded-2xl subtle-surface p-3.5 text-center">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-muted-theme">
+                  Nota Média
+                </p>
+                <p
+                  className={`text-2xl font-extrabold mt-1 ${
+                    redacaoStats.corrigidas > 0
+                      ? redacaoStats.avgNormalizedPct >= 80
+                        ? 'text-emerald-500'
+                        : redacaoStats.avgNormalizedPct >= 60
+                        ? 'text-amber-500'
+                        : 'text-rose-500'
+                      : ''
+                  }`}
+                >
+                  {redacaoStats.corrigidas > 0 ? `${redacaoStats.avgNormalizedPct.toFixed(1)}%` : '—'}
+                </p>
+                <p className="text-[10px] text-muted-theme">
+                  {redacaoStats.corrigidas > 0
+                    ? `${(redacaoStats.avgNormalizedPct / 10).toFixed(2)} / 10`
+                    : 'Sem notas'}
+                </p>
+              </div>
+              <div className="rounded-2xl subtle-surface p-3.5 text-center">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-muted-theme">
+                  Melhor Nota
+                </p>
+                <p className="text-2xl font-extrabold mt-1 text-emerald-500">
+                  {redacaoStats.corrigidas > 0 ? `${redacaoStats.bestNormalizedPct.toFixed(1)}%` : '—'}
+                </p>
+                <p className="text-[10px] text-muted-theme">Recorde</p>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="card-surface rounded-3xl p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-bold text-sm">Redações — Nota Média por Critério</h3>
+            <span className="text-[11px] text-muted-theme">
+              {redacaoStats.byCriterion.length} critérios
+            </span>
+          </div>
+          {redacaoStats.byCriterion.length === 0 ? (
+            <p className="text-xs text-muted-theme">
+              Lance notas nos critérios da banca (ex.: Conteúdo, Estrutura, Expressão) na aba Redações para acompanhar sua média detalhada aqui.
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              {redacaoStats.byCriterion.map((c) => {
+                const barColor =
+                  c.avgPct >= 80 ? '#10b981' : c.avgPct >= 60 ? '#f59e0b' : '#f43f5e';
+                return (
+                  <div key={c.key} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs gap-2">
+                      <span className="font-semibold truncate" title={c.name}>
+                        {c.name}
+                      </span>
+                      <span className="font-bold shrink-0 text-muted-theme">
+                        {c.avgScore.toFixed(1)}/{c.avgMax.toFixed(1)} ({c.avgPct.toFixed(0)}%)
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-full subtle-surface overflow-hidden">
+                      <div
+                        className="h-full rounded-full"
+                        style={{ width: `${Math.min(100, c.avgPct)}%`, backgroundColor: barColor }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

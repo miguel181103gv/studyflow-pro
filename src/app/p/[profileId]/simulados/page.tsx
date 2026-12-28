@@ -13,6 +13,16 @@ import { getStudyMode } from '@/lib/studyModes';
 import { calcAccuracy, formatDateBR, formatDurationHMS, todayISO } from '@/lib/utils';
 import type { SimuladoSubjectScore } from '@/lib/types';
 import {
+  SIMULADO_REDACAO_FORMULAS,
+  computeSimuladoWithRedacao,
+  loadRedacoesLocal,
+  loadSimuladoRedacaoLinksLocal,
+  saveSimuladoRedacaoLinksLocal,
+  type RedacaoItem,
+  type SimuladoRedacaoFormulaId,
+  type SimuladoRedacaoLink,
+} from '@/lib/redacaoSync';
+import {
   Plus,
   Trash2,
   ClipboardCheck,
@@ -30,6 +40,8 @@ import {
   FileUp,
   RotateCw,
   Search,
+  PenTool,
+  AlertTriangle,
 } from 'lucide-react';
 
 interface SimOption {
@@ -140,6 +152,72 @@ export default function SimuladosPage() {
 
   // Registro manual
   const [showAdd, setShowAdd] = useState(false);
+
+  // Redações & Vínculos de nota final com simulados
+  const [redacoesList, setRedacoesList] = useState<RedacaoItem[]>([]);
+  const [redacaoLinks, setRedacaoLinks] = useState<SimuladoRedacaoLink[]>([]);
+  const [linkingSimId, setLinkingSimId] = useState<string | null>(null);
+  const [linkRedacaoId, setLinkRedacaoId] = useState('');
+  const [linkFormulaId, setLinkFormulaId] = useState<SimuladoRedacaoFormulaId>('fcc_trt_50_50');
+  const [linkCustomObjW, setLinkCustomObjW] = useState('70');
+  const [linkCustomRedW, setLinkCustomRedW] = useState('30');
+  const [linkCustomScale, setLinkCustomScale] = useState('100');
+
+  useEffect(() => {
+    if (!profile?.id) return;
+    const refreshRedacoes = () => {
+      setRedacoesList(loadRedacoesLocal(profile.id));
+      setRedacaoLinks(loadSimuladoRedacaoLinksLocal(profile.id));
+    };
+    refreshRedacoes();
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent<{ key?: string }>).detail;
+      if (!detail?.key || detail.key === 'redacoes') {
+        refreshRedacoes();
+      }
+    };
+    window.addEventListener(CLOUD_SYNC_EVENT, handler);
+    return () => window.removeEventListener(CLOUD_SYNC_EVENT, handler);
+  }, [profile?.id]);
+
+  function openLinkRedacaoModal(simId: string) {
+    const existing = redacaoLinks.find((l) => l.simuladoId === simId);
+    setLinkingSimId(simId);
+    setLinkRedacaoId(existing?.redacaoId || redacoesList[0]?.id || '');
+    setLinkFormulaId(existing?.formulaId || 'fcc_trt_50_50');
+    setLinkCustomObjW(String(existing?.customObjWeight ?? 70));
+    setLinkCustomRedW(String(existing?.customRedWeight ?? 30));
+    setLinkCustomScale(String(existing?.customScale ?? 100));
+  }
+
+  function handleSaveRedacaoLink(e: React.FormEvent) {
+    e.preventDefault();
+    if (!profile?.id || !linkingSimId) return;
+    let nextLinks = redacaoLinks.filter((l) => l.simuladoId !== linkingSimId);
+    if (linkRedacaoId) {
+      nextLinks = [
+        ...nextLinks,
+        {
+          simuladoId: linkingSimId,
+          redacaoId: linkRedacaoId,
+          formulaId: linkFormulaId,
+          customObjWeight: Number(linkCustomObjW) || 70,
+          customRedWeight: Number(linkCustomRedW) || 30,
+          customScale: Number(linkCustomScale) || 100,
+          updatedAt: new Date().toISOString(),
+        },
+      ];
+    }
+    setRedacaoLinks(nextLinks);
+    saveSimuladoRedacaoLinksLocal(profile.id, nextLinks, profile.user_id);
+    setLinkingSimId(null);
+    notify(
+      linkRedacaoId
+        ? 'Redação vinculada ao simulado e nota final atualizada!'
+        : 'Vínculo de redação removido deste simulado.',
+      'success'
+    );
+  }
   const [title, setTitle] = useState('');
   const [board, setBoard] = useState('FCC / FGV');
   const [examDate, setExamDate] = useState(todayISO());
@@ -1476,6 +1554,77 @@ export default function SimuladosPage() {
                   )}
 
                   {sim.notes && <p className="text-xs text-muted-theme">{sim.notes}</p>}
+
+                  {/* Integração com Redação (Nota Final Objetiva + Redação) */}
+                  {(() => {
+                    const simLink = redacaoLinks.find((l) => l.simuladoId === sim.id);
+                    const linkedRed = simLink
+                      ? redacoesList.find((r) => r.id === simLink.redacaoId)
+                      : undefined;
+                    if (!simLink || !linkedRed) {
+                      return (
+                        <div className="pt-2 border-t border-theme flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-muted-theme">
+                            Sem redação vinculada à nota final
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => openLinkRedacaoModal(sim.id)}
+                            className="px-2.5 py-1 rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 text-[11px] font-bold inline-flex items-center gap-1.5 transition"
+                          >
+                            <PenTool className="w-3 h-3" />
+                            Vincular Redação
+                          </button>
+                        </div>
+                      );
+                    }
+                    const combined = computeSimuladoWithRedacao({
+                      objCorrect: sim.correct_answers,
+                      objTotal: sim.total_questions,
+                      weightedEarned,
+                      weightedMax,
+                      hasWeighted,
+                      redacao: linkedRed,
+                      link: simLink,
+                    });
+                    return (
+                      <div className="pt-2.5 border-t border-theme space-y-2">
+                        <div className="rounded-2xl border border-indigo-500/30 bg-indigo-500/8 p-3 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="text-[11px] font-extrabold text-indigo-700 dark:text-indigo-300 inline-flex items-center gap-1.5">
+                              <PenTool className="w-3.5 h-3.5" />
+                              Nota Final c/ Redação · {combined.formulaShort}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => openLinkRedacaoModal(sim.id)}
+                              className="text-[11px] font-bold text-teal-600 dark:text-teal-400 hover:underline"
+                            >
+                              Alterar / Fórmula
+                            </button>
+                          </div>
+                          <div className="flex items-baseline justify-between gap-2 flex-wrap">
+                            <span className="text-xl font-extrabold text-indigo-600 dark:text-indigo-300">
+                              {combined.finalScore.toFixed(2)} / {combined.finalMax} pts
+                            </span>
+                            <span className="text-xs font-extrabold text-teal-600 dark:text-teal-400">
+                              {combined.finalPct.toFixed(1)}%
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-muted-theme">
+                            Objetiva: <strong>{combined.objDisplay}</strong> + Redação:{' '}
+                            <strong>{combined.redDisplay}</strong> ({linkedRed.theme})
+                          </p>
+                          {combined.eliminatedWarning && (
+                            <p className="text-[11px] font-bold text-rose-600 dark:text-rose-400 inline-flex items-center gap-1">
+                              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                              {combined.eliminatedWarning}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })}
@@ -2554,6 +2703,199 @@ export default function SimuladosPage() {
           </div>
         </div>
       )}
+
+      {/* MODAL VINCULAR REDAÇÃO E FÓRMULA DE NOTA FINAL AO SIMULADO */}
+      {linkingSimId && (() => {
+        const targetSim = simulados.find((s) => s.id === linkingSimId);
+        if (!targetSim) return null;
+        const scores = Array.isArray(targetSim.subject_scores) ? targetSim.subject_scores : [];
+        const hasWeighted = scores.some((sc) => (sc.weight ?? 1) !== 1);
+        const weightedEarned = scores.reduce((a, b) => a + b.correct * (b.weight ?? 1), 0);
+        const weightedMax = scores.reduce((a, b) => a + b.total * (b.weight ?? 1), 0);
+        const selectedRed = redacoesList.find((r) => r.id === linkRedacaoId);
+        const selectedFormula =
+          SIMULADO_REDACAO_FORMULAS.find((f) => f.id === linkFormulaId) ||
+          SIMULADO_REDACAO_FORMULAS[0];
+        const preview = selectedRed
+          ? computeSimuladoWithRedacao({
+              objCorrect: targetSim.correct_answers,
+              objTotal: targetSim.total_questions,
+              weightedEarned,
+              weightedMax,
+              hasWeighted,
+              redacao: selectedRed,
+              link: {
+                simuladoId: targetSim.id,
+                redacaoId: selectedRed.id,
+                formulaId: linkFormulaId,
+                customObjWeight: Number(linkCustomObjW) || 70,
+                customRedWeight: Number(linkCustomRedW) || 30,
+                customScale: Number(linkCustomScale) || 100,
+                updatedAt: '',
+              },
+            })
+          : null;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 overflow-y-auto"
+            onClick={() => setLinkingSimId(null)}
+          >
+            <div
+              className="w-full max-w-xl rounded-3xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0f172a] text-slate-900 dark:text-slate-100 p-6 space-y-4 my-8 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h2 className="font-extrabold text-base flex items-center gap-2">
+                    <PenTool className="w-4 h-4 text-rose-500" />
+                    Integrar Redação ao Simulado
+                  </h2>
+                  <p className="text-xs text-muted-theme mt-0.5">{targetSim.title}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLinkingSimId(null)}
+                  className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {redacoesList.length === 0 ? (
+                <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs space-y-2">
+                  <p className="font-bold text-amber-800 dark:text-amber-300">
+                    Você ainda não cadastrou nenhuma redação.
+                  </p>
+                  <p className="text-muted-theme">
+                    Vá na aba <strong>Redações</strong> no menu lateral, cadastre sua redação com a nota por critério e depois vincule aqui para somar à nota total do simulado.
+                  </p>
+                </div>
+              ) : (
+                <form onSubmit={handleSaveRedacaoLink} className="space-y-4">
+                  <div>
+                    <label className="text-xs font-bold block mb-1">
+                      Redação vinculada
+                    </label>
+                    <select
+                      value={linkRedacaoId}
+                      onChange={(e) => setLinkRedacaoId(e.target.value)}
+                      className="w-full rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-3 py-2.5 text-xs font-semibold"
+                    >
+                      <option value="">Remover vínculo (sem redação)</option>
+                      {redacoesList.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.theme} — {r.totalScore}/{r.maxScore} pts ({r.normalizedPct.toFixed(0)}%) · {formatDateBR(r.date)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {linkRedacaoId && (
+                    <>
+                      <div>
+                        <label className="text-xs font-bold block mb-1">
+                          Como calcular a Nota Final (padrões mais usados pelos TRTs e bancas)
+                        </label>
+                        <select
+                          value={linkFormulaId}
+                          onChange={(e) =>
+                            setLinkFormulaId(e.target.value as SimuladoRedacaoFormulaId)
+                          }
+                          className="w-full rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-3 py-2.5 text-xs font-semibold"
+                        >
+                          {SIMULADO_REDACAO_FORMULAS.map((f) => (
+                            <option key={f.id} value={f.id}>
+                              {f.label}
+                            </option>
+                          ))}
+                        </select>
+                        <p className="text-[11px] text-muted-theme mt-1.5 leading-relaxed">
+                          {selectedFormula.description}
+                        </p>
+                      </div>
+
+                      {linkFormulaId === 'custom_weights' && (
+                        <div className="grid grid-cols-3 gap-2.5">
+                          <div>
+                            <label className="text-[11px] font-bold block mb-1">Peso Objetiva</label>
+                            <input
+                              type="number"
+                              min={0}
+                              value={linkCustomObjW}
+                              onChange={(e) => setLinkCustomObjW(e.target.value)}
+                              className="w-full rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs text-center font-bold"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[11px] font-bold block mb-1">Peso Redação</label>
+                            <input
+                              type="number"
+                              min={0}
+                              value={linkCustomRedW}
+                              onChange={(e) => setLinkCustomRedW(e.target.value)}
+                              className="w-full rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs text-center font-bold"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[11px] font-bold block mb-1">Escala Final</label>
+                            <input
+                              type="number"
+                              min={1}
+                              value={linkCustomScale}
+                              onChange={(e) => setLinkCustomScale(e.target.value)}
+                              className="w-full rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs text-center font-bold"
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {preview && (
+                        <div className="rounded-2xl border border-teal-500/35 bg-teal-500/10 p-3.5 space-y-1">
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-teal-700 dark:text-teal-300">
+                            Prévia do Cálculo Final
+                          </span>
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="text-xl font-extrabold text-teal-700 dark:text-teal-300">
+                              {preview.finalScore.toFixed(2)} / {preview.finalMax} pts
+                            </span>
+                            <span className="text-xs font-extrabold">{preview.finalPct.toFixed(1)}%</span>
+                          </div>
+                          <p className="text-[11px] text-muted-theme">
+                            Objetiva: <strong>{preview.objDisplay}</strong> + Redação:{' '}
+                            <strong>{preview.redDisplay}</strong>
+                          </p>
+                          {preview.eliminatedWarning && (
+                            <p className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                              ⚠️ {preview.eliminatedWarning}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  <div className="flex items-center justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setLinkingSimId(null)}
+                      className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold"
+                    >
+                      Salvar Integração
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

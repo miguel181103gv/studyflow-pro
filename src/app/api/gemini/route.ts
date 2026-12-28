@@ -1464,6 +1464,108 @@ Gere exatamente 2 flashcards de lacuna e 2 questões Certo/Errado (1 certa e 1 e
       return NextResponse.json({ ok: true, data: parsed });
     }
 
+    if (action === 'parse_jurisprudencia_ai') {
+      const { rawText = '', subjectNames = [] } = body;
+      if (!String(rawText).trim()) {
+        return NextResponse.json({ error: 'Cole o texto da(s) súmula(s) ou OJ(s) primeiro.' }, { status: 400 });
+      }
+      const subjectsHint =
+        Array.isArray(subjectNames) && subjectNames.length > 0
+          ? `Matérias do edital do aluno: ${subjectNames.join(', ')}.`
+          : '';
+
+      const prompt = `Você é um extrator ultra-preciso de jurisprudência brasileira (TST, STF e STJ).
+O aluno colou um texto bruto contendo 1 ou mais Súmulas, Súmulas Vinculantes, OJs (SDI-1, SDI-2, SDC), Precedentes Normativos ou Teses.
+Sua tarefa é APENAS identificar e separar os metadados de cada item (tribunal, tipo, número, ementa em maiúsculas se houver, status, data/resolução, matéria sugerida, artigos citados) mantendo o ENUNCIADO 100% LITERAL.
+
+REGRAS ABSOLUTAS:
+1. NUNCA reescreva, resuma, complete nem corrija o texto do enunciado. Copie o enunciado EXATAMENTE como está no texto colado.
+2. Se houver um título/ementa em MAIÚSCULAS no início (ex: "ADMINISTRAÇÃO PÚBLICA INDIRETA..."), coloque-o em "ementa" e o restante literal em "texto".
+3. Só marque status "cancelada" ou "alterada" se estiver explícito no texto colado; caso contrário use "vigente".
+4. Se o tribunal não aparecer no texto, use "TST" apenas se for OJ ou assunto claramente trabalhista (CLT/TST), "STF" se for Súmula Vinculante, ou deixe vazio se realmente não der para identificar.
+${subjectsHint}
+
+TEXTO COLADO PELO ALUNO:
+${String(rawText).slice(0, 14000)}
+
+Retorne APENAS JSON válido no formato:
+{
+  "items": [
+    {
+      "tribunal": "TST" | "STF" | "STJ",
+      "tipo": "Súmula" | "Súmula Vinculante" | "OJ SDI-1" | "OJ SDI-1 Transitória" | "OJ SDI-2" | "OJ SDC" | "Precedente Normativo" | "Tese RG" | "Tese Repetitivo",
+      "numero": "apenas o número/código, ex: 430, 331, 191",
+      "ementa": "trecho em maiúsculas se houver, ou string vazia",
+      "texto": "enunciado 100% literal copiado do texto colado",
+      "origem": "ex: TST – Súmula 430 (apenas se explícito no texto, senão vazio)",
+      "status": "vigente" | "cancelada" | "alterada",
+      "data_status": "resolução/ano se constar no texto, senão vazio",
+      "suggestedSubjectName": "nome exato de uma das matérias do edital se aplicável, senão vazio",
+      "artigos_relacionados": ["ex: CLT art. 477", "ex: CF/88 art. 37, II"]
+    }
+  ]
+}`;
+
+      const rawResp = await callGemini([{ text: prompt }], true, false, false);
+      const parsed = extractJsonObject(rawResp);
+      return NextResponse.json({ ok: true, data: parsed });
+    }
+
+    if (action === 'audit_jurisprudencia_vigencia') {
+      const { items = [] } = body;
+      if (!Array.isArray(items) || items.length === 0) {
+        return NextResponse.json({ error: 'Nenhum enunciado enviado para verificação.' }, { status: 400 });
+      }
+      const listText = items
+        .slice(0, 60)
+        .map(
+          (
+            it: {
+              id?: string;
+              tribunal?: string;
+              tipo?: string;
+              numero?: string;
+              status?: string;
+              texto?: string;
+            },
+            idx: number
+          ) =>
+            `${idx + 1}. [ID:${it.id}] ${it.tipo} ${it.numero} (${it.tribunal}) | Status atual: ${it.status} | Trecho: ${String(it.texto || '').slice(0, 220)}`
+        )
+        .join('\n');
+
+      const prompt = `Você é um auditor jurídico rigoroso especialista em jurisprudência do TST, STF e STJ para concursos de TRT (banca FCC).
+Analise a lista de Súmulas/OJs/Teses abaixo e verifique se há alguma inconsistência de VIGÊNCIA:
+- Alguma súmula/OJ marcada como "vigente" que na verdade foi CANCELADA, CONVERTIDA, ALTERADA ou SUPERADA (ex: após a Reforma Trabalhista Lei 13.467/2017 ou cancelamento pelo Pleno do TST/STF/STJ)?
+- Alguma marcada como "cancelada" que na verdade está vigente?
+
+REGRAS RÍGIDAS:
+1. NUNCA reescreva nem invente o enunciado.
+2. Só inclua em "alerts" os itens em que você tenha indício concreto de cancelamento, alteração ou superação (não crie falsos positivos).
+3. Se tiver dúvida, indique claramente no motivo para o aluno conferir no site oficial do tribunal.
+
+ITENS PARA AUDITORIA:
+${listText}
+
+Retorne APENAS JSON válido no formato:
+{
+  "summary": "Resumo curto em 1 ou 2 frases do resultado geral da auditoria.",
+  "okCount": 0,
+  "alerts": [
+    {
+      "id": "ID exato do item",
+      "suggestedStatus": "cancelada" | "alterada" | "vigente",
+      "dataStatus": "Resolução/ano se souber com segurança, ou string vazia",
+      "reason": "Explicação objetiva do motivo (ex: Cancelada pela Res. XXX/YYYY ou superada pela Reforma Trabalhista — conferir no TST)."
+    }
+  ]
+}`;
+
+      const rawResp = await callGemini([{ text: prompt }], true, false, false);
+      const parsed = extractJsonObject(rawResp);
+      return NextResponse.json({ ok: true, data: parsed });
+    }
+
     if (action === 'explain_for_child') {
       const { title = '', content = '', context = '', mode = 'explanation' } = body;
       if (!String(content).trim() && !String(title).trim()) {

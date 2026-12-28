@@ -11,7 +11,8 @@ export type CloudSyncScope =
   | 'agenda'
   | 'simulados-gen'
   | 'standby'
-  | 'jurisprudencia';
+  | 'jurisprudencia'
+  | 'redacoes';
 
 export function dispatchCloudSync(scope: CloudSyncScope) {
   if (typeof window === 'undefined') return;
@@ -690,4 +691,103 @@ export function mergeJurisprudenciaFromCloud(
     pushJurisprudenciaToCloud(userId, profileId);
   }
   dispatchCloudSync('jurisprudencia');
+}
+
+// ---------------------------------------------------------------------------
+// 8. REDAÇÕES E VÍNCULOS COM SIMULADOS
+// ---------------------------------------------------------------------------
+export function pushRedacoesToCloud(
+  userId: string,
+  profileId: string,
+  newlyDeletedIds: string[] = []
+) {
+  if (!userId || !profileId) return;
+  if (newlyDeletedIds.length) trackDeletedIds('redacoes', profileId, newlyDeletedIds);
+  schedulePush(`redacoes:${profileId}`, async () => {
+    const items = safeReadJson<Array<{ id: string; updatedAt?: string }>>(
+      `sf_redacoes_${profileId}`,
+      []
+    );
+    const links = safeReadJson<Array<{ simuladoId: string; updatedAt?: string }>>(
+      `sf_simulado_redacao_links_${profileId}`,
+      []
+    );
+    const deletedIds = getDeletedIds('redacoes', profileId);
+    await upsertSyncRow(
+      userId,
+      profileId,
+      '__SYNC_REDACOES__',
+      'Sincronização Redações',
+      { items, links, deletedIds, updatedAt: Date.now() }
+    );
+  });
+}
+
+export function mergeRedacoesFromCloud(
+  userId: string,
+  profileId: string,
+  cloudContent: string | null | undefined
+) {
+  const localItems = safeReadJson<Array<{ id: string; updatedAt?: string }>>(
+    `sf_redacoes_${profileId}`,
+    []
+  );
+  const localLinks = safeReadJson<Array<{ simuladoId: string; updatedAt?: string }>>(
+    `sf_simulado_redacao_links_${profileId}`,
+    []
+  );
+  const localDel = getDeletedIds('redacoes', profileId);
+
+  let cloudItems: Array<{ id: string; updatedAt?: string }> = [];
+  let cloudLinks: Array<{ simuladoId: string; updatedAt?: string }> = [];
+  let cloudDel: string[] = [];
+  if (cloudContent) {
+    try {
+      const parsed = JSON.parse(cloudContent);
+      if (parsed && typeof parsed === 'object') {
+        if (Array.isArray(parsed.items)) cloudItems = parsed.items;
+        if (Array.isArray(parsed.links)) cloudLinks = parsed.links;
+        if (Array.isArray(parsed.deletedIds)) cloudDel = parsed.deletedIds;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const deletedSet = new Set([...localDel, ...cloudDel]);
+  const byId = new Map<string, { id: string; updatedAt?: string }>();
+  for (const it of cloudItems) {
+    if (it?.id && !deletedSet.has(it.id)) byId.set(it.id, it);
+  }
+  let localHadNewer = false;
+  for (const it of localItems) {
+    if (!it?.id || deletedSet.has(it.id)) continue;
+    const prev = byId.get(it.id);
+    if (!prev || (it.updatedAt || '') > (prev.updatedAt || '')) {
+      byId.set(it.id, it);
+      localHadNewer = true;
+    }
+  }
+
+  const linkMap = new Map<string, { simuladoId: string; updatedAt?: string }>();
+  for (const lk of cloudLinks) {
+    if (lk?.simuladoId) linkMap.set(lk.simuladoId, lk);
+  }
+  for (const lk of localLinks) {
+    if (!lk?.simuladoId) continue;
+    const prev = linkMap.get(lk.simuladoId);
+    if (!prev || (lk.updatedAt || '') > (prev.updatedAt || '')) {
+      linkMap.set(lk.simuladoId, lk);
+      localHadNewer = true;
+    }
+  }
+
+  safeWriteJson(`sf_redacoes_${profileId}`, Array.from(byId.values()));
+  safeWriteJson(`sf_simulado_redacao_links_${profileId}`, Array.from(linkMap.values()));
+  safeWriteJson(`sf_sync_deleted_redacoes_${profileId}`, Array.from(deletedSet).slice(0, 500));
+
+  if ((localHadNewer || localDel.length > cloudDel.length) && userId) {
+    pushRedacoesToCloud(userId, profileId);
+  }
+  dispatchCloudSync('redacoes');
 }
