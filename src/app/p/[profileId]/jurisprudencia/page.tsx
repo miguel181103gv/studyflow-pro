@@ -113,7 +113,7 @@ interface VigenciaAuditReport {
 }
 
 export default function JurisprudenciaPage() {
-  const { profile, subjects, addFlashcards, addErrorEntry } = useProfile();
+  const { profile, subjects, topics, addFlashcards, addErrorEntry } = useProfile();
   const { notify } = useGlobal();
   const aiName = useAiProviderName();
   const searchParams = useSearchParams();
@@ -191,6 +191,37 @@ export default function JurisprudenciaPage() {
   const [aiBusyId, setAiBusyId] = useState<string | null>(null);
   const [aiBusyKind, setAiBusyKind] = useState<'classify' | 'comment' | 'practice' | null>(null);
   const [editingSuggestionComment, setEditingSuggestionComment] = useState<Record<string, string>>({});
+  const [editingSuggestionDraft, setEditingSuggestionDraft] = useState<
+    Record<
+      string,
+      {
+        materia?: string;
+        assunto?: string;
+        tema?: string;
+        tese?: string;
+        status?: EnunciadoStatus;
+        artigosText?: string;
+      }
+    >
+  >({});
+  const [customMateriaMode, setCustomMateriaMode] = useState(false);
+  const [customAssuntoMode, setCustomAssuntoMode] = useState(false);
+  const [customTemaMode, setCustomTemaMode] = useState(false);
+  const [classifyingFormAi, setClassifyingFormAi] = useState(false);
+
+  const AUTO_IMPORT_NOTE = 'Baixado automaticamente da internet via StudyFlow.';
+  function sanitizeAutoNote(note?: string): string {
+    const trimmed = (note || '').trim();
+    if (!trimmed) return '';
+    if (trimmed.toLowerCase() === AUTO_IMPORT_NOTE.toLowerCase()) return '';
+    return note || '';
+  }
+  function sanitizeEnunciadoList(list: Enunciado[]): Enunciado[] {
+    return list.map((it) => {
+      const cleaned = sanitizeAutoNote(it.note);
+      return cleaned === (it.note || '') ? it : { ...it, note: cleaned };
+    });
+  }
 
   // Modal de prática ativa (Lacuna + Certo/Errado FCC)
   const [practiceSession, setPracticeSession] = useState<PracticeSessionState | null>(null);
@@ -239,7 +270,7 @@ export default function JurisprudenciaPage() {
       return [];
     }
 
-    const localData = loadLocal();
+    const localData = sanitizeEnunciadoList(loadLocal());
     setItems(localData);
 
     async function loadRemote() {
@@ -259,7 +290,7 @@ export default function JurisprudenciaPage() {
             byKey.set(k, it);
           }
         }
-        const merged = Array.from(byKey.values());
+        const merged = sanitizeEnunciadoList(Array.from(byKey.values()));
         setItems(merged);
         try {
           localStorage.setItem(storageKey, JSON.stringify(merged));
@@ -270,7 +301,7 @@ export default function JurisprudenciaPage() {
     }
     void loadRemote();
 
-    const onSync = () => setItems(loadLocal());
+    const onSync = () => setItems(sanitizeEnunciadoList(loadLocal()));
     window.addEventListener(CLOUD_SYNC_EVENT, onSync);
     return () => {
       active = false;
@@ -365,11 +396,14 @@ export default function JurisprudenciaPage() {
       .slice(0, 400);
   }, [leiSecaArticles, leiSecaCandidates]);
 
-  // Autocomplete dos 3 níveis (Matéria > Assunto > Tema) com base nos itens já salvos
+  // Opções dos 3 níveis (Matéria > Assunto > Tema) com matérias/tópicos do perfil + itens já salvos
   const autocompleteOptions = useMemo(() => {
     const materias = new Set<string>(subjects.map((s) => s.name));
     const assuntos = new Set<string>();
     const temas = new Set<string>();
+    for (const tp of topics) {
+      if (tp.title?.trim()) assuntos.add(tp.title.trim());
+    }
     for (const it of items) {
       const mName = subjectMap.get(it.materia)?.name || it.materia;
       if (mName) materias.add(mName);
@@ -377,11 +411,53 @@ export default function JurisprudenciaPage() {
       if (it.tema?.trim()) temas.add(it.tema.trim());
     }
     return {
-      materias: Array.from(materias).sort(),
-      assuntos: Array.from(assuntos).sort(),
-      temas: Array.from(temas).sort(),
+      materias: Array.from(materias).sort((a, b) => a.localeCompare(b)),
+      assuntos: Array.from(assuntos).sort((a, b) => a.localeCompare(b)),
+      temas: Array.from(temas).sort((a, b) => a.localeCompare(b)),
     };
-  }, [items, subjects, subjectMap]);
+  }, [items, subjects, topics, subjectMap]);
+
+  function getAssuntoOptionsForMateria(materiaNameOrId: string): string[] {
+    const set = new Set<string>();
+    const clean = (materiaNameOrId || '').trim().toLowerCase();
+    const matchedSub = subjects.find(
+      (s) => s.id === materiaNameOrId || s.name.trim().toLowerCase() === clean
+    );
+    if (matchedSub) {
+      topics
+        .filter((t) => t.subject_id === matchedSub.id)
+        .forEach((t) => {
+          if (t.title?.trim()) set.add(t.title.trim());
+        });
+    } else if (!clean) {
+      topics.forEach((t) => {
+        if (t.title?.trim()) set.add(t.title.trim());
+      });
+    }
+    for (const it of items) {
+      const mName = (subjectMap.get(it.materia)?.name || it.materia || '').trim().toLowerCase();
+      if (!clean || mName === clean || it.materia === materiaNameOrId) {
+        if (it.assunto?.trim()) set.add(it.assunto.trim());
+      }
+    }
+    if (set.size === 0) {
+      autocompleteOptions.assuntos.forEach((a) => set.add(a));
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }
+
+  function getTemaOptionsForMateria(materiaNameOrId: string): string[] {
+    const set = new Set<string>();
+    const clean = (materiaNameOrId || '').trim().toLowerCase();
+    for (const it of items) {
+      const mName = (subjectMap.get(it.materia)?.name || it.materia || '').trim().toLowerCase();
+      if (!clean || mName === clean || it.materia === materiaNameOrId) {
+        if (it.tema?.trim()) set.add(it.tema.trim());
+      }
+    }
+    autocompleteOptions.temas.forEach((t) => set.add(t));
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }
 
   // Contadores do topo
   const stats = useMemo(() => {
@@ -615,6 +691,9 @@ export default function JurisprudenciaPage() {
     setFormMateria(matLabel);
     setFormAssunto('');
     setFormTema(temaFilter !== 'ALL' ? temaFilter : '');
+    setCustomMateriaMode(false);
+    setCustomAssuntoMode(false);
+    setCustomTemaMode(false);
     setFormEmenta('');
     setFormTexto('');
     setFormStatus('vigente');
@@ -640,6 +719,10 @@ export default function JurisprudenciaPage() {
     setFormMateria(subjectMap.get(it.materia)?.name || it.materia || '');
     setFormAssunto(it.assunto || '');
     setFormTema(it.tema || '');
+    const mNameEdit = subjectMap.get(it.materia)?.name || it.materia || '';
+    setCustomMateriaMode(Boolean(mNameEdit) && !autocompleteOptions.materias.includes(mNameEdit));
+    setCustomAssuntoMode(Boolean(it.assunto) && !getAssuntoOptionsForMateria(mNameEdit).includes(it.assunto || ''));
+    setCustomTemaMode(Boolean(it.tema) && !getTemaOptionsForMateria(mNameEdit).includes(it.tema || ''));
     setFormEmenta(it.ementa || '');
     setFormTexto(it.texto);
     setFormStatus(it.status);
@@ -649,7 +732,7 @@ export default function JurisprudenciaPage() {
     setFormArtigos((it.artigos_relacionados || []).join(', '));
     setFormComentario(it.comentario || '');
     setFormComentarioAi(Boolean(it.comentario_gerado_por_ia));
-    setFormNote(it.note || '');
+    setFormNote(sanitizeAutoNote(it.note));
     setFormFonte(it.fonte || '');
     setAiCommentDraft(null);
     setShowForm(true);
@@ -1157,29 +1240,118 @@ export default function JurisprudenciaPage() {
     }
   }
 
+  async function handleClassifyFormWithAi() {
+    if (!formTexto.trim()) {
+      notify('Cole o texto do enunciado primeiro para classificar com a IA.', 'info');
+      return;
+    }
+    setClassifyingFormAi(true);
+    try {
+      const res = await fetch('/api/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'classify_jurisprudencia',
+          tribunal: formTribunal,
+          tipo: formTipo,
+          numero: formNumero,
+          ementa: formEmenta,
+          texto: formTexto,
+          subjectNames: subjects.map((s) => s.name),
+        }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        data?: {
+          suggestedSubjectName?: string;
+          assunto?: string;
+          tema?: string;
+          tese?: string;
+          status?: EnunciadoStatus;
+          relatedArticles?: string[];
+        };
+      };
+      if (!res.ok || !json.ok || !json.data) {
+        throw new Error(json.error || 'Erro ao classificar com IA.');
+      }
+      const d = json.data;
+      if (d.suggestedSubjectName?.trim()) {
+        const m = d.suggestedSubjectName.trim();
+        setFormMateria(m);
+        setCustomMateriaMode(!autocompleteOptions.materias.includes(m));
+      }
+      if (d.assunto?.trim()) {
+        const a = d.assunto.trim();
+        setFormAssunto(a);
+        const listA = getAssuntoOptionsForMateria(d.suggestedSubjectName?.trim() || formMateria);
+        setCustomAssuntoMode(!listA.includes(a));
+      }
+      if (d.tema?.trim()) {
+        const t = d.tema.trim();
+        setFormTema(t);
+        const listT = getTemaOptionsForMateria(d.suggestedSubjectName?.trim() || formMateria);
+        setCustomTemaMode(!listT.includes(t));
+      }
+      if (d.tese?.trim()) {
+        setFormTese(d.tese.trim());
+      }
+      if (d.status === 'vigente' || d.status === 'alterada' || d.status === 'cancelada') {
+        setFormStatus(d.status);
+      }
+      notify('Classificação preenchida pelo DeepSeek! Revise ou altere qualquer campo antes de salvar.', 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Erro ao classificar com IA.', 'error');
+    } finally {
+      setClassifyingFormAi(false);
+    }
+  }
+
   function handleConfirmAiSuggestion(it: Enunciado) {
     const sug = it.ai_suggestions;
     if (!sug) return;
     const now = new Date().toISOString();
+    const draft = editingSuggestionDraft[it.id] || {};
+    const finalMateriaRaw = draft.materia !== undefined ? draft.materia : sug.materia;
+    const finalAssunto = draft.assunto !== undefined ? draft.assunto : sug.assunto;
+    const finalTema = draft.tema !== undefined ? draft.tema : sug.tema;
+    const finalTese = draft.tese !== undefined ? draft.tese : sug.tese;
+    const finalStatus = draft.status !== undefined ? draft.status : sug.status;
+    const finalArtsList =
+      draft.artigosText !== undefined
+        ? draft.artigosText
+            .split(/[,;]+/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : sug.artigos_relacionados || [];
+
     const editedComment = editingSuggestionComment[it.id] ?? sug.comentario;
-    const resolvedMat = sug.materia ? resolveSubjectIdOrText(sug.materia) : it.materia;
-    const mergedArts = sug.artigos_relacionados?.length
-      ? Array.from(new Set([...(it.artigos_relacionados || []), ...sug.artigos_relacionados]))
+    const resolvedMat = finalMateriaRaw?.trim()
+      ? resolveSubjectIdOrText(finalMateriaRaw.trim())
+      : it.materia;
+    const mergedArts = finalArtsList.length
+      ? Array.from(new Set([...(it.artigos_relacionados || []), ...finalArtsList]))
       : it.artigos_relacionados;
 
     const updated: Enunciado = {
       ...it,
       materia: resolvedMat || it.materia,
-      assunto: sug.assunto || it.assunto,
-      tema: sug.tema || it.tema,
-      tese: sug.tese || it.tese,
-      status: sug.status || it.status,
+      assunto: finalAssunto?.trim() ? finalAssunto.trim() : it.assunto,
+      tema: finalTema?.trim() ? finalTema.trim() : it.tema,
+      tese: finalTese?.trim() ? finalTese.trim() : it.tese,
+      status: finalStatus || it.status,
       artigos_relacionados: mergedArts,
       comentario: editedComment?.trim() ? editedComment.trim() : it.comentario,
       comentario_gerado_por_ia: editedComment?.trim() ? true : it.comentario_gerado_por_ia,
       ai_suggestions: null,
       updatedAt: now,
     };
+
+    setEditingSuggestionDraft((prev) => {
+      const next = { ...prev };
+      delete next[it.id];
+      return next;
+    });
 
     persist(
       items.map((x) => (x.id === it.id ? updated : x)),
@@ -2300,44 +2472,177 @@ export default function JurisprudenciaPage() {
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                          {sug.materia && (
-                            <div>
-                              <span className="text-muted-theme font-semibold">Matéria: </span>
-                              <strong>{sug.materia}</strong>
+                        {(() => {
+                          const d = editingSuggestionDraft[it.id] || {};
+                          const curMat = d.materia !== undefined ? d.materia : sug.materia || '';
+                          const curAssunto = d.assunto !== undefined ? d.assunto : sug.assunto || '';
+                          const curTema = d.tema !== undefined ? d.tema : sug.tema || '';
+                          const curStatus = d.status !== undefined ? d.status : sug.status || it.status;
+                          const curTese = d.tese !== undefined ? d.tese : sug.tese || '';
+                          const curArts =
+                            d.artigosText !== undefined
+                              ? d.artigosText
+                              : (sug.artigos_relacionados || []).join(', ');
+                          const patchDraft = (patch: Partial<typeof d>) =>
+                            setEditingSuggestionDraft((prev) => ({
+                              ...prev,
+                              [it.id]: { ...(prev[it.id] || {}), ...patch },
+                            }));
+                          const assuntoOpts = getAssuntoOptionsForMateria(curMat);
+                          const temaOpts = getTemaOptionsForMateria(curMat);
+                          const matInList = autocompleteOptions.materias.includes(curMat);
+                          const assInList = assuntoOpts.includes(curAssunto);
+                          const temaInList = temaOpts.includes(curTema);
+
+                          return (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                              <div className="space-y-1">
+                                <label className="text-[11px] font-bold text-muted-theme block">
+                                  Matéria (editável):
+                                </label>
+                                <select
+                                  value={matInList ? curMat : '__CUSTOM__'}
+                                  onChange={(e) => {
+                                    if (e.target.value !== '__CUSTOM__') {
+                                      patchDraft({ materia: e.target.value });
+                                    } else {
+                                      patchDraft({ materia: curMat || '' });
+                                    }
+                                  }}
+                                  className="w-full rounded-xl border border-violet-500/35 bg-white dark:bg-[#0f172a] px-2.5 py-1.5 text-xs"
+                                >
+                                  <option value="">Selecionar matéria...</option>
+                                  {autocompleteOptions.materias.map((m) => (
+                                    <option key={m} value={m}>
+                                      {m}
+                                    </option>
+                                  ))}
+                                  <option value="__CUSTOM__">✏️ Personalizado (escrever)...</option>
+                                </select>
+                                {!matInList && (
+                                  <input
+                                    type="text"
+                                    value={curMat}
+                                    onChange={(e) => patchDraft({ materia: e.target.value })}
+                                    placeholder="Digite a matéria..."
+                                    className="w-full rounded-xl border border-violet-500/35 bg-white dark:bg-[#0f172a] px-2.5 py-1.5 text-xs"
+                                  />
+                                )}
+                              </div>
+
+                              <div className="space-y-1">
+                                <label className="text-[11px] font-bold text-muted-theme block">
+                                  Assunto / Tópico (editável):
+                                </label>
+                                <select
+                                  value={assInList ? curAssunto : '__CUSTOM__'}
+                                  onChange={(e) => {
+                                    if (e.target.value !== '__CUSTOM__') {
+                                      patchDraft({ assunto: e.target.value });
+                                    } else {
+                                      patchDraft({ assunto: curAssunto || '' });
+                                    }
+                                  }}
+                                  className="w-full rounded-xl border border-violet-500/35 bg-white dark:bg-[#0f172a] px-2.5 py-1.5 text-xs"
+                                >
+                                  <option value="">Selecionar assunto...</option>
+                                  {assuntoOpts.map((a) => (
+                                    <option key={a} value={a}>
+                                      {a}
+                                    </option>
+                                  ))}
+                                  <option value="__CUSTOM__">✏️ Personalizado (escrever)...</option>
+                                </select>
+                                {!assInList && (
+                                  <input
+                                    type="text"
+                                    value={curAssunto}
+                                    onChange={(e) => patchDraft({ assunto: e.target.value })}
+                                    placeholder="Digite o assunto..."
+                                    className="w-full rounded-xl border border-violet-500/35 bg-white dark:bg-[#0f172a] px-2.5 py-1.5 text-xs"
+                                  />
+                                )}
+                              </div>
+
+                              <div className="space-y-1">
+                                <label className="text-[11px] font-bold text-muted-theme block">
+                                  Tema (editável):
+                                </label>
+                                <select
+                                  value={temaInList ? curTema : '__CUSTOM__'}
+                                  onChange={(e) => {
+                                    if (e.target.value !== '__CUSTOM__') {
+                                      patchDraft({ tema: e.target.value });
+                                    } else {
+                                      patchDraft({ tema: curTema || '' });
+                                    }
+                                  }}
+                                  className="w-full rounded-xl border border-violet-500/35 bg-white dark:bg-[#0f172a] px-2.5 py-1.5 text-xs"
+                                >
+                                  <option value="">Selecionar tema...</option>
+                                  {temaOpts.map((t) => (
+                                    <option key={t} value={t}>
+                                      {t}
+                                    </option>
+                                  ))}
+                                  <option value="__CUSTOM__">✏️ Personalizado (escrever)...</option>
+                                </select>
+                                {!temaInList && (
+                                  <input
+                                    type="text"
+                                    value={curTema}
+                                    onChange={(e) => patchDraft({ tema: e.target.value })}
+                                    placeholder="Digite o tema..."
+                                    className="w-full rounded-xl border border-violet-500/35 bg-white dark:bg-[#0f172a] px-2.5 py-1.5 text-xs"
+                                  />
+                                )}
+                              </div>
+
+                              <div className="space-y-1">
+                                <label className="text-[11px] font-bold text-muted-theme block">
+                                  Status sugerido (editável):
+                                </label>
+                                <select
+                                  value={curStatus}
+                                  onChange={(e) =>
+                                    patchDraft({ status: e.target.value as EnunciadoStatus })
+                                  }
+                                  className="w-full rounded-xl border border-violet-500/35 bg-white dark:bg-[#0f172a] px-2.5 py-1.5 text-xs"
+                                >
+                                  <option value="vigente">Vigente</option>
+                                  <option value="alterada">Alterada</option>
+                                  <option value="cancelada">Cancelada</option>
+                                </select>
+                              </div>
+
+                              <div className="sm:col-span-2 space-y-1">
+                                <label className="text-[11px] font-bold text-muted-theme block">
+                                  Tese / Resumo (editável):
+                                </label>
+                                <input
+                                  type="text"
+                                  value={curTese}
+                                  onChange={(e) => patchDraft({ tese: e.target.value })}
+                                  placeholder="Resumo em 1 frase..."
+                                  className="w-full rounded-xl border border-violet-500/35 bg-white dark:bg-[#0f172a] px-2.5 py-1.5 text-xs"
+                                />
+                              </div>
+
+                              <div className="sm:col-span-2 space-y-1">
+                                <label className="text-[11px] font-bold text-muted-theme block">
+                                  Artigos relacionados (separados por vírgula):
+                                </label>
+                                <input
+                                  type="text"
+                                  value={curArts}
+                                  onChange={(e) => patchDraft({ artigosText: e.target.value })}
+                                  placeholder="Ex: Art. 7º CF, Art. 442 CLT"
+                                  className="w-full rounded-xl border border-violet-500/35 bg-white dark:bg-[#0f172a] px-2.5 py-1.5 text-xs"
+                                />
+                              </div>
                             </div>
-                          )}
-                          {sug.assunto && (
-                            <div>
-                              <span className="text-muted-theme font-semibold">Assunto: </span>
-                              <strong>{sug.assunto}</strong>
-                            </div>
-                          )}
-                          {sug.tema && (
-                            <div>
-                              <span className="text-muted-theme font-semibold">Tema: </span>
-                              <strong>{sug.tema}</strong>
-                            </div>
-                          )}
-                          {sug.status && (
-                            <div>
-                              <span className="text-muted-theme font-semibold">Status sugerido: </span>
-                              <strong className="uppercase">{sug.status}</strong>
-                            </div>
-                          )}
-                          {sug.tese && (
-                            <div className="sm:col-span-2">
-                              <span className="text-muted-theme font-semibold">Tese: </span>
-                              <span>{sug.tese}</span>
-                            </div>
-                          )}
-                          {sug.artigos_relacionados && sug.artigos_relacionados.length > 0 && (
-                            <div className="sm:col-span-2">
-                              <span className="text-muted-theme font-semibold">Artigos sugeridos: </span>
-                              <span>{sug.artigos_relacionados.join(', ')}</span>
-                            </div>
-                          )}
-                        </div>
+                          );
+                        })()}
 
                         {sug.comentario && (
                           <div className="space-y-1">
@@ -2632,19 +2937,35 @@ export default function JurisprudenciaPage() {
                     O {aiName} identifica e preenche automaticamente tribunal, tipo, número, ementa, status e artigos sem alterar o texto literal.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  disabled={identifyingFormAi}
-                  onClick={() => void handleIdentifySingleWithAi()}
-                  className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50"
-                >
-                  {identifyingFormAi ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Sparkles className="w-3.5 h-3.5" />
-                  )}
-                  {identifyingFormAi ? 'Identificando...' : `Identificar com ${aiName}`}
-                </button>
+                <div className="flex items-center gap-2 flex-wrap shrink-0">
+                  <button
+                    type="button"
+                    disabled={identifyingFormAi}
+                    onClick={() => void handleIdentifySingleWithAi()}
+                    className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    {identifyingFormAi ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5" />
+                    )}
+                    {identifyingFormAi ? 'Identificando...' : `Identificar com ${aiName}`}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={classifyingFormAi}
+                    onClick={() => void handleClassifyFormWithAi()}
+                    className="px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                    title="Usa o DeepSeek para sugerir Matéria, Assunto, Tema, Tese e Status direto nos campos abaixo"
+                  >
+                    {classifyingFormAi ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5" />
+                    )}
+                    {classifyingFormAi ? 'Classificando...' : `Classificar com ${aiName}`}
+                  </button>
+                </div>
               </div>
 
               {/* Linha 1: Tribunal, Tipo, Número, Status */}
@@ -2730,57 +3051,123 @@ export default function JurisprudenciaPage() {
                 </div>
               </div>
 
-              {/* Classificação em 3 níveis com autocomplete: Matéria > Assunto > Tema */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <div>
-                  <label className="font-bold text-muted-theme block mb-1">Matéria</label>
-                  <input
-                    type="text"
-                    list="juris-materias-list"
-                    value={formMateria}
-                    onChange={(e) => setFormMateria(e.target.value)}
-                    placeholder="Ex: Direito do Trabalho"
-                    className="w-full px-3 py-2 rounded-xl subtle-surface border border-theme"
-                  />
-                  <datalist id="juris-materias-list">
-                    {autocompleteOptions.materias.map((m) => (
-                      <option key={m} value={m} />
-                    ))}
-                  </datalist>
-                </div>
-                <div>
-                  <label className="font-bold text-muted-theme block mb-1">Assunto</label>
-                  <input
-                    type="text"
-                    list="juris-assuntos-list"
-                    value={formAssunto}
-                    onChange={(e) => setFormAssunto(e.target.value)}
-                    placeholder="Ex: Contrato de trabalho"
-                    className="w-full px-3 py-2 rounded-xl subtle-surface border border-theme"
-                  />
-                  <datalist id="juris-assuntos-list">
-                    {autocompleteOptions.assuntos.map((a) => (
-                      <option key={a} value={a} />
-                    ))}
-                  </datalist>
-                </div>
-                <div>
-                  <label className="font-bold text-muted-theme block mb-1">Tema</label>
-                  <input
-                    type="text"
-                    list="juris-temas-list"
-                    value={formTema}
-                    onChange={(e) => setFormTema(e.target.value)}
-                    placeholder="Ex: Administração pública indireta"
-                    className="w-full px-3 py-2 rounded-xl subtle-surface border border-theme"
-                  />
-                  <datalist id="juris-temas-list">
-                    {autocompleteOptions.temas.map((t) => (
-                      <option key={t} value={t} />
-                    ))}
-                  </datalist>
-                </div>
-              </div>
+              {/* Classificação em 3 níveis: selects com opções existentes + Personalizado */}
+              {(() => {
+                const formAssuntoOpts = getAssuntoOptionsForMateria(formMateria);
+                const formTemaOpts = getTemaOptionsForMateria(formMateria);
+                const isCustomMat =
+                  customMateriaMode ||
+                  (Boolean(formMateria) && !autocompleteOptions.materias.includes(formMateria));
+                const isCustomAss =
+                  customAssuntoMode ||
+                  (Boolean(formAssunto) && !formAssuntoOpts.includes(formAssunto));
+                const isCustomTem =
+                  customTemaMode ||
+                  (Boolean(formTema) && !formTemaOpts.includes(formTema));
+
+                return (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="space-y-1.5">
+                      <label className="font-bold text-muted-theme block">Matéria</label>
+                      <select
+                        value={isCustomMat ? '__CUSTOM__' : formMateria}
+                        onChange={(e) => {
+                          if (e.target.value === '__CUSTOM__') {
+                            setCustomMateriaMode(true);
+                          } else {
+                            setCustomMateriaMode(false);
+                            setFormMateria(e.target.value);
+                          }
+                        }}
+                        className="w-full px-3 py-2 rounded-xl subtle-surface border border-theme"
+                      >
+                        <option value="">Selecionar matéria...</option>
+                        {autocompleteOptions.materias.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                        <option value="__CUSTOM__">✏️ Personalizado (escrever nova)...</option>
+                      </select>
+                      {isCustomMat && (
+                        <input
+                          type="text"
+                          value={formMateria}
+                          onChange={(e) => setFormMateria(e.target.value)}
+                          placeholder="Digite a nova matéria..."
+                          className="w-full px-3 py-2 rounded-xl subtle-surface border border-violet-500/40"
+                        />
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="font-bold text-muted-theme block">Assunto / Tópico</label>
+                      <select
+                        value={isCustomAss ? '__CUSTOM__' : formAssunto}
+                        onChange={(e) => {
+                          if (e.target.value === '__CUSTOM__') {
+                            setCustomAssuntoMode(true);
+                          } else {
+                            setCustomAssuntoMode(false);
+                            setFormAssunto(e.target.value);
+                          }
+                        }}
+                        className="w-full px-3 py-2 rounded-xl subtle-surface border border-theme"
+                      >
+                        <option value="">Selecionar tópico/assunto...</option>
+                        {formAssuntoOpts.map((a) => (
+                          <option key={a} value={a}>
+                            {a}
+                          </option>
+                        ))}
+                        <option value="__CUSTOM__">✏️ Personalizado (escrever novo)...</option>
+                      </select>
+                      {isCustomAss && (
+                        <input
+                          type="text"
+                          value={formAssunto}
+                          onChange={(e) => setFormAssunto(e.target.value)}
+                          placeholder="Digite o novo assunto..."
+                          className="w-full px-3 py-2 rounded-xl subtle-surface border border-violet-500/40"
+                        />
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="font-bold text-muted-theme block">Tema</label>
+                      <select
+                        value={isCustomTem ? '__CUSTOM__' : formTema}
+                        onChange={(e) => {
+                          if (e.target.value === '__CUSTOM__') {
+                            setCustomTemaMode(true);
+                          } else {
+                            setCustomTemaMode(false);
+                            setFormTema(e.target.value);
+                          }
+                        }}
+                        className="w-full px-3 py-2 rounded-xl subtle-surface border border-theme"
+                      >
+                        <option value="">Selecionar tema...</option>
+                        {formTemaOpts.map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
+                        <option value="__CUSTOM__">✏️ Personalizado (escrever novo)...</option>
+                      </select>
+                      {isCustomTem && (
+                        <input
+                          type="text"
+                          value={formTema}
+                          onChange={(e) => setFormTema(e.target.value)}
+                          placeholder="Digite o novo tema..."
+                          className="w-full px-3 py-2 rounded-xl subtle-surface border border-violet-500/40"
+                        />
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Tese / Resumo */}
               <div>

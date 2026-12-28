@@ -126,11 +126,42 @@ interface AgendaStore {
 
 const DAY_LABELS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const SPECIAL_REDACAO_ID = '__agenda_redacao__';
-const SPECIAL_REDACAO_SUBJECT = {
-  id: SPECIAL_REDACAO_ID,
-  name: 'Redação',
-  color: '#e11d48',
-};
+const SPECIAL_SIMULADO_ID = '__agenda_simulado__';
+const SPECIAL_QUESTOES_ID = '__agenda_questoes__';
+const SPECIAL_AGENDA_ITEMS: Array<{
+  id: string;
+  name: string;
+  displayLabel: string;
+  normalizedName: string;
+  color: string;
+}> = [
+  {
+    id: SPECIAL_REDACAO_ID,
+    name: 'Redação',
+    displayLabel: '✍️ Redação',
+    normalizedName: 'redacao',
+    color: '#e11d48',
+  },
+  {
+    id: SPECIAL_SIMULADO_ID,
+    name: 'Simulado',
+    displayLabel: '📝 Simulado',
+    normalizedName: 'simulado',
+    color: '#7c3aed',
+  },
+  {
+    id: SPECIAL_QUESTOES_ID,
+    name: 'Questões',
+    displayLabel: '🎯 Questões',
+    normalizedName: 'questoes',
+    color: '#0284c7',
+  },
+];
+
+function getSpecialDisplayLabel(id: string, fallbackName: string): string {
+  const found = SPECIAL_AGENDA_ITEMS.find((x) => x.id === id);
+  return found ? found.displayLabel : fallbackName;
+}
 const DAY_FULL = [
   'Domingo',
   'Segunda-feira',
@@ -363,17 +394,20 @@ export default function AgendaPage() {
   }
 
   const agendaSubjects = useMemo(() => {
-    const hasRedacao = subjects.some(
-      (s) =>
+    const normSet = new Set(
+      subjects.map((s) =>
         s.name
           .normalize('NFD')
           .replace(/[\u0300-\u036f]/g, '')
           .trim()
-          .toLowerCase() === 'redacao'
+          .toLowerCase()
+      )
     );
     const base = subjects.map((s) => ({ id: s.id, name: s.name, color: s.color }));
-    if (!hasRedacao) {
-      base.push(SPECIAL_REDACAO_SUBJECT);
+    for (const sp of SPECIAL_AGENDA_ITEMS) {
+      if (!normSet.has(sp.normalizedName)) {
+        base.push({ id: sp.id, name: sp.name, color: sp.color });
+      }
     }
     return base;
   }, [subjects]);
@@ -381,7 +415,8 @@ export default function AgendaPage() {
   const findAgendaSubject = (id: string) => {
     const found = subjects.find((s) => s.id === id);
     if (found) return { id: found.id, name: found.name, color: found.color };
-    if (id === SPECIAL_REDACAO_ID) return SPECIAL_REDACAO_SUBJECT;
+    const sp = SPECIAL_AGENDA_ITEMS.find((x) => x.id === id);
+    if (sp) return { id: sp.id, name: sp.name, color: sp.color };
     return undefined;
   };
 
@@ -3506,8 +3541,8 @@ export default function AgendaPage() {
                 </h3>
                 <p className="text-xs text-muted-theme">
                   {activePlan?.useCustomTemplate
-                    ? 'Escolha qual matéria (ou Redação) colocar neste dia da semana — salva no seu Modelo Personalizado e replica para as próximas semanas.'
-                    : 'Escolha qual matéria (ou Redação) colocar neste dia.'}
+                    ? 'Escolha qual matéria (ou Redação, Simulado, Questões) colocar neste dia da semana — salva no seu Modelo Personalizado e replica para as próximas semanas.'
+                    : 'Escolha qual matéria (ou Redação, Simulado, Questões) colocar neste dia.'}
                 </p>
               </div>
               <button
@@ -3547,7 +3582,7 @@ export default function AgendaPage() {
                     style={{ backgroundColor: sub.color }}
                   />
                   <span className="truncate flex-1">
-                    {sub.id === SPECIAL_REDACAO_ID ? '✍️ Redação' : sub.name}
+                    {getSpecialDisplayLabel(sub.id, sub.name)}
                   </span>
                   <span className="text-[10px] text-teal-600 dark:text-teal-400 font-bold shrink-0">
                     + Adicionar
@@ -3947,7 +3982,7 @@ export default function AgendaPage() {
                         style={{ backgroundColor: sub.color }}
                       />
                       <span className="truncate max-w-[200px]">
-                        {sub.id === SPECIAL_REDACAO_ID ? '✍️ Redação' : sub.name}
+                        {getSpecialDisplayLabel(sub.id, sub.name)}
                       </span>
                     </div>
                   ))}
@@ -4071,7 +4106,7 @@ export default function AgendaPage() {
                           <option value="">+ Adicionar matéria...</option>
                           {agendaSubjects.map((sub) => (
                             <option key={sub.id} value={sub.id}>
-                              {sub.id === SPECIAL_REDACAO_ID ? '✍️ Redação' : sub.name}
+                              {getSpecialDisplayLabel(sub.id, sub.name)}
                             </option>
                           ))}
                         </select>

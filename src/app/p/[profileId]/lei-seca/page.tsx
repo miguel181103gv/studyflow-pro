@@ -1246,7 +1246,7 @@ export default function LeiSecaPage() {
           lawName: String(json.data.lawName || lawParam || '').trim(),
           title: String(json.data.title || artParam).trim(),
           rawText: String(json.data.rawText).trim(),
-          note: 'Baixado automaticamente da internet via StudyFlow.',
+          note: '',
           studied: false,
           readCount: 0,
           highlights: {},

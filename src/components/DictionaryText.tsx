@@ -744,7 +744,7 @@ export function DictionaryText({
         lawName: String(json.data.lawName || effectiveLawHint || '').trim(),
         title: String(json.data.title || effectiveArticle).trim(),
         rawText: String(json.data.rawText).trim(),
-        note: 'Baixado automaticamente da internet via StudyFlow.',
+        note: '',
         studied: false,
         readCount: 0,
         highlights: {},
