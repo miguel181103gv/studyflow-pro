@@ -1775,7 +1775,7 @@ export function ProfileProvider({
     };
   }, [userId, profileId, applyCloudStopwatch, syncStopwatchToCloud]);
 
-  // Pontos de restauração automáticos a cada 1 hora (mantém últimos 7 dias)
+  // Pontos de restauração automáticos a cada 10 minutos (mantém últimos 7 dias)
   const backupDataRef = useRef({
     userId,
     profile,
@@ -1838,7 +1838,7 @@ export function ProfileProvider({
           simulados: snap.simulados,
           reports: snap.reports,
           reason: 'auto',
-          label: 'Automático (horário)',
+          label: 'Automático (10 min)',
         });
       } catch {
         // silencioso — tenta novamente no próximo ciclo
@@ -1853,7 +1853,7 @@ export function ProfileProvider({
 
     const interval = window.setInterval(() => {
       void tryAutoBackup();
-    }, 15 * 60 * 1000);
+    }, 2 * 60 * 1000);
 
     return () => {
       window.clearTimeout(initialTimer);

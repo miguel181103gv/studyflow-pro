@@ -9,6 +9,11 @@ import { pushQuestionsToCloud } from '@/lib/cloudSync';
 import { DictionaryText } from '@/components/DictionaryText';
 import { useGlobal } from '@/components/GlobalProvider';
 import { addDaysISO, formatDateBR, todayISO } from '@/lib/utils';
+import {
+  loadJurisReviews,
+  saveJurisReviews,
+  type JurisSpacedReview,
+} from '@/lib/jurisprudenciaReviews';
 import { BookOpen, Layers, CheckCircle2, Sparkles, FileText, PlusCircle, Loader2, X, Trash2, RefreshCw, ArrowLeft, ArrowRight, XCircle, Play, Pause, ChevronDown, ChevronRight, CalendarClock, CheckSquare, Square } from 'lucide-react';
 
 interface QuizQuestion {
@@ -55,6 +60,21 @@ export default function RevisoesPage() {
   const [selectedRevIds, setSelectedRevIds] = useState<string[]>([]);
   const [bulkPostponeOpen, setBulkPostponeOpen] = useState(false);
   const [bulkPostponeDate, setBulkPostponeDate] = useState(() => addDaysISO(todayISO(), 1));
+  const [jurisReviews, setJurisReviews] = useState<JurisSpacedReview[]>([]);
+
+  useEffect(() => {
+    setJurisReviews(loadJurisReviews(profile?.id || 'default'));
+  }, [profile?.id]);
+
+  function handleCompleteJurisReview(id: string) {
+    const pid = profile?.id || 'default';
+    const now = new Date().toISOString();
+    const next = jurisReviews.map((jr) =>
+      jr.id === id ? { ...jr, completed: true, completedAt: now } : jr
+    );
+    setJurisReviews(next);
+    saveJurisReviews(pid, next);
+  }
 
   function openPostponeModal(rev: { id: string; due_date: string }) {
     const base = rev.due_date < today ? today : rev.due_date;
@@ -769,6 +789,66 @@ ${q.statement}`;
               );
             });
           })()}
+        </div>
+      )}
+
+      {/* Revisões Espaçadas de Jurisprudência (erros em Certo/Errado FCC: 1, 7 e 30 dias) */}
+      {jurisReviews.some((jr) => !jr.completed) && (
+        <div className="card-surface rounded-3xl p-5 space-y-3 border border-indigo-500/30">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div>
+              <h2 className="font-bold text-sm text-indigo-600 dark:text-indigo-300">
+                Revisões de Jurisprudência (1, 7 e 30 dias)
+              </h2>
+              <p className="text-[11px] text-muted-theme">
+                Erros nas questões Certo/Errado da aba Jurisprudência agendados automaticamente.
+              </p>
+            </div>
+            <span className="text-xs font-extrabold text-indigo-600 dark:text-indigo-300">
+              {jurisReviews.filter((jr) => !jr.completed).length} pendente(s)
+            </span>
+          </div>
+          <div className="space-y-2">
+            {jurisReviews
+              .filter((jr) => !jr.completed)
+              .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+              .slice(0, 12)
+              .map((jr) => (
+                <div
+                  key={jr.id}
+                  className="rounded-2xl subtle-surface border border-theme p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="px-2 py-0.5 rounded-lg bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 text-[10px] font-extrabold">
+                        D+{jr.intervalDays} · {formatDateBR(jr.dueDate).slice(0, 5)}
+                      </span>
+                      <Link
+                        href={`/p/${profile?.id}/jurisprudencia?q=${encodeURIComponent(jr.jurisTitle.split('–')[0].trim())}`}
+                        className="text-xs font-extrabold hover:underline"
+                      >
+                        {jr.jurisTitle} ↗
+                      </Link>
+                      <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                        Gabarito: {jr.correctAnswer}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[var(--text-main)]/90">{jr.statement}</p>
+                    {jr.justification && (
+                      <p className="text-[11px] text-muted-theme">{jr.justification}</p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleCompleteJurisReview(jr.id)}
+                    className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0 self-end sm:self-center"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Concluir
+                  </button>
+                </div>
+              ))}
+          </div>
         </div>
       )}
 

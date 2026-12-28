@@ -28,6 +28,8 @@ import {
   ArrowLeft,
   Check,
   BookOpen,
+  Scale,
+  Gavel,
 } from 'lucide-react';
 
 function plural(count: number, singular: string, pluralForm: string) {
@@ -129,6 +131,117 @@ function parseBulkFlashcards(raw: string): { front: string; back: string }[] {
   return results;
 }
 
+interface SpecialFlashcardTopic {
+  id: string;
+  tag: string;
+  label: string;
+  subtitle: string;
+  matchRegex: RegExp;
+  aiPromptTopic: string;
+}
+
+const LEI_SECA_FLASHCARD_TOPICS: SpecialFlashcardTopic[] = [
+  {
+    id: 'ls_clt',
+    tag: '[CLT]',
+    label: 'CLT — Consolidação das Leis do Trabalho',
+    subtitle: 'Contrato, jornada, férias, FGTS, aviso prévio, rescisão e processo do trabalho',
+    matchRegex: /\[clt\]|\bclt\b|consolida[çc][ãa]o\s+das\s+leis\s+do\s+trabalho/i,
+    aiPromptTopic: 'Artigos mais cobrados da CLT pela banca FCC para Técnico Judiciário TRT',
+  },
+  {
+    id: 'ls_cf88',
+    tag: '[CF/88]',
+    label: 'Constituição Federal (CF/88)',
+    subtitle: 'Direitos sociais (art. 7º), Administração Pública (art. 37), Poder Judiciário e Justiça do Trabalho',
+    matchRegex: /\[cf\/88\]|\bcf\/?88\b|constitui[çc][ãa]o\s+federal|\bcrfb\b/i,
+    aiPromptTopic: 'Artigos mais cobrados da Constituição Federal (arts. 5º, 7º, 37 a 41 e 92 a 116) pela FCC para TRT',
+  },
+  {
+    id: 'ls_8112',
+    tag: '[Lei 8.112/90]',
+    label: 'Lei 8.112/90 — Regime Jurídico dos Servidores',
+    subtitle: 'Provimento, vacância, licenças, direitos, deveres, PAD e penalidades',
+    matchRegex: /8\.?112/i,
+    aiPromptTopic: 'Artigos mais cobrados da Lei 8.112/90 pela banca FCC (provimento, vacância, licenças e PAD)',
+  },
+  {
+    id: 'ls_cpc',
+    tag: '[CPC]',
+    label: 'CPC — Código de Processo Civil (aplicação subsidiária)',
+    subtitle: 'Prazos, recursos, tutela provisória, nulidades e execução',
+    matchRegex: /\[cpc\]|\bcpc\b|13\.?105/i,
+    aiPromptTopic: 'Artigos do CPC aplicados subsidiariamente ao Processo do Trabalho cobrados pela FCC',
+  },
+  {
+    id: 'ls_9784',
+    tag: '[Lei 9.784/99]',
+    label: 'Lei 9.784/99 — Processo Administrativo Federal',
+    subtitle: 'Princípios, impedimento/suspeição, competência, recursos e decadência',
+    matchRegex: /9\.?784/i,
+    aiPromptTopic: 'Artigos mais cobrados da Lei 9.784/99 (Processo Administrativo Federal) pela banca FCC',
+  },
+  {
+    id: 'ls_8429',
+    tag: '[Lei 8.429/92]',
+    label: 'Lei 8.429/92 — Improbidade Administrativa (LIA)',
+    subtitle: 'Atos de improbidade, dolo, sanções, prescrição e ANPC',
+    matchRegex: /8\.?429|improbidade/i,
+    aiPromptTopic: 'Artigos mais cobrados da Lei de Improbidade Administrativa (Lei 8.429/92 atualizada) pela FCC',
+  },
+];
+
+const JURIS_FLASHCARD_TOPICS: SpecialFlashcardTopic[] = [
+  {
+    id: 'jur_sum_tst',
+    tag: '[Súmulas TST]',
+    label: 'Súmulas do TST',
+    subtitle: 'Principais súmulas trabalhistas e processuais (331, 363, 430, 85, 244, 378, 443, 462...)',
+    matchRegex: /\[s[úu]mulas?\s+tst\]|s[úu]mula\s*(?:n[º°.]*\s*)?\d+[^\n]{0,25}\btst\b|\btst\b[^\n]{0,25}s[úu]mula/i,
+    aiPromptTopic: 'Principais Súmulas do TST mais cobradas pela banca FCC para TRT (ex: 331, 363, 430, 85, 244, 378, 443)',
+  },
+  {
+    id: 'jur_oj_tst',
+    tag: '[OJs TST]',
+    label: 'Orientações Jurisprudenciais (OJs) do TST',
+    subtitle: 'OJs da SDI-1, SDI-2 e SDC mais cobradas em provas de TRT (OJ 191, 247, 355, 385, 394...)',
+    matchRegex: /\[ojs?\s+tst\]|\boj\b|orienta[çc][ãa]o\s+jurisprudencial|sdi-?[12]|\bsdc\b/i,
+    aiPromptTopic: 'Principais Orientações Jurisprudenciais (OJs SDI-1, SDI-2 e SDC) do TST mais cobradas pela FCC em TRT',
+  },
+  {
+    id: 'jur_sv_stf',
+    tag: '[Súmulas Vinculantes STF]',
+    label: 'Súmulas Vinculantes do STF',
+    subtitle: 'SV 4, 10, 13 (nepotismo), 21, 22, 23, 37, 43, 53 e demais temas de TRT',
+    matchRegex: /\[s[úu]mulas?\s+vinculantes?\s+stf\]|s[úu]mula\s+vinculante|\bsv\s*\d+/i,
+    aiPromptTopic: 'Principais Súmulas Vinculantes do STF cobradas pela banca FCC para TRT (SV 4, 10, 13, 22, 23, 37, 43)',
+  },
+  {
+    id: 'jur_sum_stf',
+    tag: '[Súmulas STF]',
+    label: 'Súmulas do STF',
+    subtitle: 'Súmulas tradicionais do STF em Direito Constitucional, Administrativo e Trabalho (346, 473, 683...)',
+    matchRegex: /\[s[úu]mulas?\s+stf\]|(?<!vinculante\s)s[úu]mula\s*(?:n[º°.]*\s*)?\d+[^\n]{0,25}\bstf\b|\bstf\b[^\n]{0,25}s[úu]mula(?!\s+vinculante)/i,
+    aiPromptTopic: 'Principais Súmulas do STF cobradas pela banca FCC para Técnico Judiciário TRT (ex: 346, 473, 683, 686)',
+  },
+  {
+    id: 'jur_rg_stf',
+    tag: '[Teses RG STF]',
+    label: 'Teses de Repercussão Geral (STF)',
+    subtitle: 'Temas de Repercussão Geral relevantes para TRT (terceirização, reforma trabalhista, concurso, servidores)',
+    matchRegex: /\[teses?\s+rg\s+stf\]|repercuss[ãa]o\s+geral|tese\s+rg|tema\s+\d+[^\n]{0,20}stf/i,
+    aiPromptTopic: 'Principais Teses de Repercussão Geral do STF cobradas pela FCC em concursos de TRT (terceirização, servidores, trabalho)',
+  },
+  {
+    id: 'jur_sum_stj',
+    tag: '[Súmulas STJ]',
+    label: 'Súmulas do STJ',
+    subtitle: 'Súmulas do STJ de Direito Administrativo e Processo Civil relevantes para TRT (611, 634, 650, 665...)',
+    matchRegex: /\[s[úu]mulas?\s+stj\]|s[úu]mula\s*(?:n[º°.]*\s*)?\d+[^\n]{0,25}\bstj\b|\bstj\b[^\n]{0,25}s[úu]mula/i,
+    aiPromptTopic: 'Principais Súmulas do STJ de Direito Administrativo e Processo cobradas pela banca FCC em TRT',
+  },
+];
+
 type SelectedDeck =
   | null
   | { type: 'course' }
@@ -158,6 +271,12 @@ export default function FlashcardsPage() {
 
   // Passo 1: Seleção limpa de baralho (Curso todo | Matéria | Tópico)
   const [selectedDeck, setSelectedDeck] = useState<SelectedDeck>(null);
+  const [activeTopTab, setActiveTopTab] = useState<'materias' | 'lei-seca' | 'jurisprudencia'>('materias');
+  const [quickSpecialTopicId, setQuickSpecialTopicId] = useState<string | null>(null);
+  const [quickSpecialFront, setQuickSpecialFront] = useState('');
+  const [quickSpecialBack, setQuickSpecialBack] = useState('');
+  const [savingQuickSpecial, setSavingQuickSpecial] = useState(false);
+  const [generatingSpecialId, setGeneratingSpecialId] = useState<string | null>(null);
   const [expandedSubjects, setExpandedSubjects] = useState<Record<string, boolean>>({});
   const searchParams = useSearchParams();
 
@@ -632,6 +751,217 @@ export default function FlashcardsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [studying, activeStudyCard, revealed]);
 
+  async function handleAddQuickSpecialCard(topic: SpecialFlashcardTopic, e: React.FormEvent) {
+    e.preventDefault();
+    if (!quickSpecialFront.trim() || !quickSpecialBack.trim()) {
+      notify('Preencha a frente e o verso do flashcard.', 'error');
+      return;
+    }
+    const targetSubId = subjects[0]?.id;
+    if (!targetSubId) {
+      notify('Cadastre ao menos uma matéria no perfil para salvar flashcards.', 'error');
+      return;
+    }
+    setSavingQuickSpecial(true);
+    try {
+      const fClean = quickSpecialFront.trim();
+      const taggedFront = fClean.toLowerCase().includes(topic.tag.toLowerCase())
+        ? fClean
+        : `${topic.tag} ${fClean}`;
+      await addFlashcards([
+        {
+          subject_id: targetSubId,
+          topic_id: null,
+          front: taggedFront,
+          back: quickSpecialBack.trim(),
+        },
+      ]);
+      setQuickSpecialFront('');
+      setQuickSpecialBack('');
+      setQuickSpecialTopicId(null);
+      notify(`Flashcard salvo em ${topic.label}!`, 'success');
+    } finally {
+      setSavingQuickSpecial(false);
+    }
+  }
+
+  async function handleGenerateSpecialTopicCards(topic: SpecialFlashcardTopic) {
+    const targetSubId = subjects[0]?.id;
+    if (!targetSubId || !profile) {
+      notify('Cadastre ao menos uma matéria no perfil antes de gerar flashcards.', 'error');
+      return;
+    }
+    setGeneratingSpecialId(topic.id);
+    try {
+      const res = await fetch('/api/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'generate_flashcards',
+          profileName: profile.name || 'TRT – Técnico Judiciário (FCC)',
+          subjectName: topic.label,
+          topicTitle: topic.aiPromptTopic,
+          count: 5,
+        }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        data?: { flashcards?: { front: string; back: string }[] };
+      };
+      if (!res.ok || !json.ok || !Array.isArray(json.data?.flashcards)) {
+        throw new Error(json.error || 'Erro ao gerar flashcards.');
+      }
+      const generated = json.data.flashcards
+        .filter((g) => g?.front?.trim() && g?.back?.trim())
+        .map((g) => {
+          const f = cleanCardSide(g.front);
+          return {
+            subject_id: targetSubId,
+            topic_id: null,
+            front: f.toLowerCase().includes(topic.tag.toLowerCase()) ? f : `${topic.tag} ${f}`,
+            back: cleanCardSide(g.back),
+          };
+        });
+      if (generated.length === 0) {
+        notify('Nenhum flashcard retornado pela IA.', 'info');
+        return;
+      }
+      await addFlashcards(generated);
+      notify(`${generated.length} flashcards de ${topic.label} gerados e salvos!`, 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Erro ao gerar flashcards.', 'error');
+    } finally {
+      setGeneratingSpecialId(null);
+    }
+  }
+
+  function renderSpecialTopicsPanel(
+    topicsList: SpecialFlashcardTopic[],
+    accent: 'teal' | 'indigo'
+  ) {
+    return (
+      <div className="space-y-3">
+        {topicsList.map((topic) => {
+          const matchedCards = flashcards.filter((c) => topic.matchRegex.test(c.front));
+          const dueCards = matchedCards.filter((c) => c.due_date <= today);
+          const isAdding = quickSpecialTopicId === topic.id;
+          const isGen = generatingSpecialId === topic.id;
+
+          return (
+            <div key={topic.id} className="card-surface rounded-2xl p-4 sm:p-5 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${
+                        accent === 'teal'
+                          ? 'bg-teal-600/15 text-teal-700 dark:text-teal-300'
+                          : 'bg-indigo-600/15 text-indigo-700 dark:text-indigo-300'
+                      }`}
+                    >
+                      {topic.tag.replace(/^\[|\]$/g, '')}
+                    </span>
+                    <h3 className="font-bold text-sm sm:text-base">{topic.label}</h3>
+                  </div>
+                  <p className="text-xs text-muted-theme mt-1">{topic.subtitle}</p>
+                  <p className="text-[11px] text-muted-theme mt-1 font-semibold">
+                    {plural(matchedCards.length, 'card salvo', 'cards salvos')}
+                    {dueCards.length > 0 && (
+                      <span className="text-emerald-600 dark:text-emerald-400">
+                        {' '}
+                        · {plural(dueCards.length, 'pendente hoje', 'pendentes hoje')}
+                      </span>
+                    )}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  {matchedCards.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => startStudySession(dueCards.length > 0 ? dueCards : matchedCards)}
+                      className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                    >
+                      <Zap className="w-3.5 h-3.5" />
+                      Estudar ({dueCards.length > 0 ? dueCards.length : matchedCards.length})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickSpecialTopicId(isAdding ? null : topic.id);
+                      setQuickSpecialFront('');
+                      setQuickSpecialBack('');
+                    }}
+                    className="px-3 py-2 rounded-xl subtle-surface border border-theme hover:border-teal-500/50 text-xs font-bold inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Card
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(generatingSpecialId)}
+                    onClick={() => void handleGenerateSpecialTopicCards(topic)}
+                    className="px-3 py-2 rounded-xl subtle-surface border border-theme hover:border-indigo-500/50 text-xs font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                    title={`Gerar 5 flashcards focados em FCC/TRT com ${aiName}`}
+                  >
+                    {isGen ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
+                    )}
+                    Gerar 5 ({aiName})
+                  </button>
+                </div>
+              </div>
+
+              {isAdding && (
+                <form
+                  onSubmit={(e) => void handleAddQuickSpecialCard(topic, e)}
+                  className="pt-3 border-t border-theme space-y-2.5 animate-fade-in-up"
+                >
+                  <input
+                    type="text"
+                    required
+                    value={quickSpecialFront}
+                    onChange={(e) => setQuickSpecialFront(e.target.value)}
+                    placeholder={`Pergunta / Frente (a tag ${topic.tag} será incluída automaticamente)...`}
+                    className={inputClass}
+                  />
+                  <textarea
+                    rows={2}
+                    required
+                    value={quickSpecialBack}
+                    onChange={(e) => setQuickSpecialBack(e.target.value)}
+                    placeholder="Resposta / Verso..."
+                    className={inputClass}
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setQuickSpecialTopicId(null)}
+                      className="px-3 py-1.5 rounded-xl subtle-surface border border-theme text-xs font-bold"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingQuickSpecial}
+                      className="px-4 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold disabled:opacity-50"
+                    >
+                      {savingQuickSpecial ? 'Salvando...' : 'Salvar card'}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
   const inputClass =
     'w-full rounded-xl bg-[var(--bg-card)] border border-slate-300 dark:border-slate-600 px-3.5 py-2.5 text-sm placeholder:text-slate-400 dark:placeholder:text-slate-500';
 
@@ -649,11 +979,56 @@ export default function FlashcardsPage() {
                 Flashcards
               </h1>
               <p className="text-sm text-muted-theme mt-0.5">
-                Escolha o curso todo, uma matéria ou um tópico para estudar ou adicionar cards.
+                Estude por Matéria/Tópico, por Lei Seca (CLT, CF/88...) ou por Jurisprudência (TST, OJs, STF).
               </p>
             </div>
           </div>
 
+          {/* Abas principais: Matérias | Lei Seca | Jurisprudência */}
+          <div className="flex flex-wrap items-center gap-2 border-b border-theme pb-3">
+            <button
+              type="button"
+              onClick={() => setActiveTopTab('materias')}
+              className={`px-4 py-2 rounded-2xl text-xs font-bold inline-flex items-center gap-1.5 border transition ${
+                activeTopTab === 'materias'
+                  ? 'bg-teal-600 text-white border-teal-600 shadow-sm'
+                  : 'subtle-surface border-theme text-muted-theme hover:text-[var(--text-main)]'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              Matérias & Tópicos
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTopTab('lei-seca')}
+              className={`px-4 py-2 rounded-2xl text-xs font-bold inline-flex items-center gap-1.5 border transition ${
+                activeTopTab === 'lei-seca'
+                  ? 'bg-teal-600 text-white border-teal-600 shadow-sm'
+                  : 'subtle-surface border-theme text-muted-theme hover:text-[var(--text-main)]'
+              }`}
+            >
+              <Scale className="w-3.5 h-3.5" />
+              Lei Seca (CLT, CF/88...)
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTopTab('jurisprudencia')}
+              className={`px-4 py-2 rounded-2xl text-xs font-bold inline-flex items-center gap-1.5 border transition ${
+                activeTopTab === 'jurisprudencia'
+                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                  : 'subtle-surface border-theme text-muted-theme hover:text-[var(--text-main)]'
+              }`}
+            >
+              <Gavel className="w-3.5 h-3.5" />
+              Jurisprudência (TST, OJs, STF)
+            </button>
+          </div>
+
+          {activeTopTab === 'lei-seca' && renderSpecialTopicsPanel(LEI_SECA_FLASHCARD_TOPICS, 'teal')}
+          {activeTopTab === 'jurisprudencia' && renderSpecialTopicsPanel(JURIS_FLASHCARD_TOPICS, 'indigo')}
+
+          {activeTopTab === 'materias' && (
+            <>
           {/* Opção 1: Curso completo */}
           <button
             type="button"
@@ -857,6 +1232,8 @@ export default function FlashcardsPage() {
               })}
             </div>
           </div>
+            </>
+          )}
         </div>
       ) : (
         /* ============================================================

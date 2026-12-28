@@ -30,16 +30,36 @@ export const ENUNCIADO_TIPOS: EnunciadoTipo[] = [
   'Tese Repetitivo',
 ];
 
+export interface EnunciadoAiSuggestion {
+  materia?: string;
+  assunto?: string;
+  tema?: string;
+  tese?: string;
+  status?: EnunciadoStatus;
+  artigos_relacionados?: string[];
+  comentario?: string;
+  generatedAt: string;
+}
+
 export interface Enunciado {
   id: string;
   tribunal: Tribunal;
   tipo: EnunciadoTipo;
   numero: string;
+  ementa?: string; // Trecho em MAIÚSCULAS separado do enunciado (ex: ADMINISTRAÇÃO PÚBLICA INDIRETA...)
   texto: string; // Enunciado literal — NUNCA reescrito pela IA
-  materia: string; // subject_id ou ''
+  origem?: string; // ex: "TST – Súmula 430", "STJ – Informativo 878"
+  tese?: string; // Resumo de 1 frase com a ideia central
+  materia: string; // subject_id ou nome da matéria
+  assunto?: string; // Nível 2: matéria > assunto > tema
+  tema?: string; // Nível 3: matéria > assunto > tema
+  comentario?: string; // Explicação prática, caso hipotético, pegadinha da banca
+  comentario_gerado_por_ia?: boolean;
+  historico_redacao?: string; // Histórico de redação (opcional)
   status: EnunciadoStatus;
   data_status?: string;
   artigos_relacionados: string[];
+  linked_lei_seca_ids?: string[]; // IDs de artigos da Lei Seca vinculados
   prioridade: EnunciadoPrioridade;
   favorito: boolean;
   lido: boolean;
@@ -47,7 +67,9 @@ export interface Enunciado {
   grifos: Record<string, HighlightTone>;
   fonte?: string;
   data_importacao?: string;
-  note?: string;
+  note?: string; // Anotação pessoal (separada de comentario)
+  lei_seca_source_id?: string; // Rastreamento idempotente de migração da Lei Seca
+  ai_suggestions?: EnunciadoAiSuggestion | null; // Sugestões pendentes de confirmação do usuário
   createdAt: string;
   updatedAt: string;
 }
@@ -315,4 +337,196 @@ export function parseEnunciadoBlocks(texto: string): EnunciadoBlock[] {
 
 export function formatEnunciadoTitle(e: Pick<Enunciado, 'tipo' | 'numero' | 'tribunal'>): string {
   return `${e.tipo} ${e.numero} – ${e.tribunal}`;
+}
+
+
+/**
+ * Separa um cabeçalho/ementa inicial em MAIÚSCULAS (ex: "ADMINISTRAÇÃO PÚBLICA INDIRETA. CONTRATAÇÃO...")
+ * do texto literal do enunciado, sem alterar nenhuma palavra do enunciado.
+ */
+export function splitEmentaFromEnunciado(raw: string): { ementa: string; enunciado: string } {
+  const clean = (raw || '').replace(/\r\n/g, '\n').trim();
+  if (!clean) return { ementa: '', enunciado: '' };
+
+  const lines = clean.split('\n').map((l) => l.trim()).filter(Boolean);
+  if (lines.length >= 2) {
+    const first = lines[0];
+    const letters = first.replace(/[^A-Za-zÀ-ÖØ-öø-ÿ]/g, '');
+    const upperLetters = first.replace(/[^A-ZÀ-ÖØ-Þ]/g, '');
+    const upperRatio = letters.length > 0 ? upperLetters.length / letters.length : 0;
+    const isHeaderPrefix = /^(?:s[úu]mula|oj|orienta[çc][ãa]o|precedente|tema)/i.test(first);
+    if (!isHeaderPrefix && letters.length >= 10 && upperRatio >= 0.85) {
+      const rest = lines.slice(1).join('\n').trim();
+      if (rest.length >= 15) {
+        return { ementa: first, enunciado: rest };
+      }
+    }
+  }
+
+  // Caso a ementa em maiúsculas esteja na mesma linha separada por ponto + espaço antes da frase normal
+  const inlineMatch = clean.match(
+    /^([A-ZÁÀÂÃÉÈÊÍÏÓÔÕÖÚÇÑ0-9,./º°ª\-–—\s()]{14,260}\.)\s+([A-ZÁÀÂÃÉÈÊÍÏÓÔÕÖÚÇÑ][a-záàâãéèêíïóôõöúçñ][\s\S]{15,})$/
+  );
+  if (inlineMatch) {
+    const cand = inlineMatch[1].trim();
+    const letters = cand.replace(/[^A-Za-zÀ-ÖØ-öø-ÿ]/g, '');
+    const upperLetters = cand.replace(/[^A-ZÀ-ÖØ-Þ]/g, '');
+    if (letters.length >= 10 && upperLetters.length / letters.length >= 0.88) {
+      return { ementa: cand, enunciado: inlineMatch[2].trim() };
+    }
+  }
+
+  return { ementa: '', enunciado: clean };
+}
+
+export interface LeiSecaRawArticleLike {
+  id: string;
+  subjectId?: string;
+  lawName?: string;
+  title?: string;
+  rawText?: string;
+  note?: string;
+  studied?: boolean;
+  favorite?: boolean;
+  readCount?: number;
+  highlights?: Record<string, HighlightTone>;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface LeiSecaMigrationCandidate {
+  sourceId: string;
+  bucketLabel: string; // Ex: "Súmulas TST", "Súmulas STF", "OJs TST", "Súmulas STJ", "Súmulas"
+  originalTitle: string;
+  originalLawName: string;
+  detectedTribunal: Tribunal | null; // null quando genérico ("Súmulas") -> usuário decide!
+  needsTribunalDecision: boolean;
+  tipo: EnunciadoTipo;
+  numero: string;
+  ementa: string;
+  enunciado: string;
+  status: EnunciadoStatus;
+  data_status?: string;
+  subjectId: string;
+  favorite: boolean;
+  studied: boolean;
+  readCount: number;
+  highlights: Record<string, HighlightTone>;
+  note: string;
+  artigos_relacionados: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export function detectLeiSecaJurisBucket(lawName: string, title = '', rawText = ''): string | null {
+  const target = `${lawName || ''} ${title || ''}`.trim() || `${rawText || ''}`.slice(0, 350);
+  if (/s[úu]mula\s+vinculante/i.test(target)) return 'Súmulas Vinculantes STF';
+  if (/\bs[úu]mulas?\b|\boj\b|orienta[çc][ãa]o\s+jurisprudencial/i.test(target)) {
+    if (/\btst\b/i.test(target)) {
+      return /\boj\b|orienta[çc][ãa]o\s+jurisprudencial/i.test(target) ? 'OJs TST' : 'Súmulas TST';
+    }
+    if (/\bstf\b/i.test(target)) return 'Súmulas STF';
+    if (/\bstj\b/i.test(target)) return 'Súmulas STJ';
+    return 'Súmulas';
+  }
+  return null;
+}
+
+export function extractJurisCandidatesFromLeiSeca(
+  articles: LeiSecaRawArticleLike[]
+): LeiSecaMigrationCandidate[] {
+  const candidates: LeiSecaMigrationCandidate[] = [];
+
+  for (const art of articles) {
+    if (!art || typeof art !== 'object' || !art.id) continue;
+    const lawName = String(art.lawName || '').trim();
+    const title = String(art.title || '').trim();
+    const rawText = String(art.rawText || '').trim();
+    const bucket = detectLeiSecaJurisBucket(lawName, title, rawText);
+    if (!bucket) continue;
+
+    const headerProbe = `${title} ${lawName}`;
+    let detectedTribunal: Tribunal | null = null;
+    if (/\btst\b/i.test(headerProbe) || /\btst\b/i.test(rawText.slice(0, 200))) {
+      detectedTribunal = 'TST';
+    } else if (/\bstf\b|vinculante/i.test(headerProbe) || /\bstf\b/i.test(rawText.slice(0, 200))) {
+      detectedTribunal = 'STF';
+    } else if (/\bstj\b/i.test(headerProbe) || /\bstj\b/i.test(rawText.slice(0, 200))) {
+      detectedTribunal = 'STJ';
+    }
+
+    let tipo: EnunciadoTipo = 'Súmula';
+    if (/vinculante/i.test(headerProbe)) {
+      tipo = 'Súmula Vinculante';
+      detectedTribunal = 'STF';
+    } else if (/sdi-?1.*transit|sbdi-?1.*transit/i.test(headerProbe)) {
+      tipo = 'OJ SDI-1 Transitória';
+      detectedTribunal = detectedTribunal || 'TST';
+    } else if (/sdi-?2|sbdi-?2/i.test(headerProbe)) {
+      tipo = 'OJ SDI-2';
+      detectedTribunal = detectedTribunal || 'TST';
+    } else if (/\bsdc\b/i.test(headerProbe)) {
+      tipo = 'OJ SDC';
+      detectedTribunal = detectedTribunal || 'TST';
+    } else if (/\boj\b|orienta[çc][ãa]o\s+jurisprudencial/i.test(headerProbe)) {
+      tipo = 'OJ SDI-1';
+      detectedTribunal = detectedTribunal || 'TST';
+    } else if (/precedente\s+normativo/i.test(headerProbe)) {
+      tipo = 'Precedente Normativo';
+      detectedTribunal = detectedTribunal || 'TST';
+    } else if (/repercuss[ãa]o|tese\s+rg/i.test(headerProbe)) {
+      tipo = 'Tese RG';
+      detectedTribunal = detectedTribunal || 'STF';
+    } else if (/repetitiv/i.test(headerProbe)) {
+      tipo = 'Tese Repetitivo';
+      detectedTribunal = detectedTribunal || 'STJ';
+    }
+
+    // Extrai número do título (ex: "Súmula 430 (Súmulas TST)" -> "430")
+    const numMatch =
+      title.match(/(?:s[úu]mula\s+vinculante|s[úu]mula|oj(?:\s*sdi-?\d)?|orienta[çc][ãa]o\s+jurisprudencial|tema)\s*(?:n[º°.]*\s*)?(\d+(?:[-\/.][A-Za-z0-9]+)?)/i) ||
+      rawText.slice(0, 180).match(/(?:s[úu]mula\s+vinculante|s[úu]mula|oj)\s*(?:n[º°.]*\s*)?(\d+(?:[-\/.][A-Za-z0-9]+)?)/i) ||
+      title.match(/\b(\d{1,4}(?:-[A-Z])?)\b/);
+    const numero = numMatch ? numMatch[1].trim() : title.slice(0, 20) || 'S/N';
+
+    // Remove eventual primeira linha redundante do tipo "Súmula 430 - TST" se já estiver no rawText
+    let cleanedBody = rawText;
+    const firstBreak = cleanedBody.indexOf('\n');
+    if (firstBreak > 0) {
+      const firstLine = cleanedBody.slice(0, firstBreak).trim();
+      if (/^(?:s[úu]mula|oj|orienta[çc][ãa]o\s+jurisprudencial)\s*(?:n[º°.]*\s*)?\d+/i.test(firstLine) && firstLine.length < 90) {
+        cleanedBody = cleanedBody.slice(firstBreak + 1).trim();
+      }
+    }
+
+    const { ementa, enunciado } = splitEmentaFromEnunciado(cleanedBody || rawText);
+    const stInfo = detectEnunciadoStatus(`${title}\n${rawText}`);
+    const related = extractRelatedArticlesFromText(rawText);
+
+    candidates.push({
+      sourceId: art.id,
+      bucketLabel: bucket,
+      originalTitle: title || `${tipo} ${numero}`,
+      originalLawName: lawName || bucket,
+      detectedTribunal,
+      needsTribunalDecision: detectedTribunal === null,
+      tipo,
+      numero,
+      ementa,
+      enunciado: enunciado || rawText,
+      status: stInfo.status,
+      data_status: stInfo.dataStatus,
+      subjectId: art.subjectId || '',
+      favorite: Boolean(art.favorite),
+      studied: Boolean(art.studied),
+      readCount: Number(art.readCount || 0),
+      highlights: art.highlights && typeof art.highlights === 'object' ? { ...art.highlights } : {},
+      note: String(art.note || ''),
+      artigos_relacionados: related,
+      createdAt: art.createdAt || new Date().toISOString(),
+      updatedAt: art.updatedAt || new Date().toISOString(),
+    });
+  }
+
+  return candidates;
 }

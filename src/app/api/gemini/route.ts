@@ -1326,6 +1326,144 @@ Gere ${mode === 'flashcards' ? '2 a 3 flashcards cirúrgicos focados nas palavra
       return NextResponse.json({ ok: true, data: parsed });
     }
 
+    if (action === 'classify_jurisprudencia') {
+      const {
+        tribunal = 'TST',
+        tipo = 'Súmula',
+        numero = '',
+        ementa = '',
+        texto = '',
+        subjectNames = [],
+      } = body;
+      if (!String(texto).trim()) {
+        return NextResponse.json({ error: 'O enunciado literal está vazio. Cole o texto primeiro.' }, { status: 400 });
+      }
+      const subjectsHint =
+        Array.isArray(subjectNames) && subjectNames.length > 0
+          ? `Matérias do edital do aluno: ${subjectNames.join(', ')}.`
+          : '';
+
+      const prompt = `Você é um classificador jurídico rigoroso para concursos de Técnico Judiciário (TRT / banca FCC).
+REGRAS INVIOLÁVEIS:
+1. NUNCA altere, reescreva, resuma nem invente o enunciado. Você deve apenas CLASSIFICAR e SUGERIR vínculos.
+2. NUNCA invente números de processo, julgados ou informativos.
+3. Só sugira status "cancelada" ou "alterada" se houver indício claro no próprio texto fornecido; caso contrário, sugira "vigente".
+${subjectsHint}
+
+Item: ${tipo} ${numero} - ${tribunal}
+${ementa ? `Ementa: ${String(ementa).slice(0, 500)}
+` : ''}ENUNCIADO LITERAL:
+${String(texto).slice(0, 6000)}
+
+Retorne APENAS JSON válido:
+{
+  "suggestedSubjectName": "nome exato de uma das matérias do edital (ou string vazia)",
+  "assunto": "assunto macro (ex: Contrato de trabalho, Prescrição, Competência)",
+  "tema": "tema específico curto (ex: Administração pública indireta, FGTS, Honorários)",
+  "tese": "1 frase curta e objetiva com a ideia central do enunciado",
+  "status": "vigente" | "cancelada" | "alterada",
+  "relatedArticles": ["ex: CLT art. 477", "ex: CF/88 art. 37, II"]
+}`;
+
+      const rawResp = await callGemini([{ text: prompt }], true, false, false);
+      const parsed = extractJsonObject(rawResp);
+      return NextResponse.json({ ok: true, data: parsed });
+    }
+
+    if (action === 'generate_jurisprudencia_comment') {
+      const {
+        tribunal = 'TST',
+        tipo = 'Súmula',
+        numero = '',
+        ementa = '',
+        texto = '',
+        origem = '',
+      } = body;
+      if (!String(texto).trim()) {
+        return NextResponse.json({ error: 'Cole o enunciado literal antes de gerar o comentário.' }, { status: 400 });
+      }
+      const prompt = `Você é um professor de concursos públicos especialista na banca FCC (TRT – Técnico Judiciário Área Administrativa).
+Com base EXCLUSIVAMENTE no enunciado abaixo, redija um COMENTÁRIO didático para ajudar o aluno a entender e acertar questões de prova.
+
+REGRAS ABSOLUTAS E INVIOLÁVEIS:
+1. NUNCA altere, reescreva nem invente o texto do enunciado.
+2. NUNCA invente números de processo, RE, REsp, RR, ADI, ADPF, informativos ou datas que não estejam no texto enviado.
+3. NÃO preencha nem sugira campo de origem se o aluno não informou.
+4. Estruture o comentário usando exatamente estas seções em texto com **negrito** e quebras de linha:
+**Explicando:**
+(explicação simples e direta do que a regra significa na prática)
+
+**Caso hipotético:**
+(um exemplo prático curto, realista, estilo questão da FCC, aplicando exatamente a regra do enunciado)
+
+**Pegadinha da banca:**
+(o que a FCC costuma trocar ou confundir nesse enunciado: prazo, exceção, palavra-chave como "apenas", "salvo", "vedado", etc.)
+
+Item: ${tipo} ${numero} - ${tribunal}${origem ? ` (Origem informada pelo aluno: ${String(origem).slice(0, 120)})` : ''}
+${ementa ? `Ementa: ${String(ementa).slice(0, 500)}
+` : ''}ENUNCIADO LITERAL:
+${String(texto).slice(0, 6000)}
+
+Retorne APENAS JSON válido:
+{
+  "tese": "1 frase objetiva resumindo a ideia central",
+  "comentario": "**Explicando:**\n...\n\n**Caso hipotético:**\n...\n\n**Pegadinha da banca:**\n..."
+}`;
+
+      const rawResp = await callGemini([{ text: prompt }], true, false, false);
+      const parsed = extractJsonObject(rawResp);
+      return NextResponse.json({ ok: true, data: parsed });
+    }
+
+    if (action === 'generate_jurisprudencia_study_items') {
+      const {
+        tribunal = 'TST',
+        tipo = 'Súmula',
+        numero = '',
+        ementa = '',
+        texto = '',
+        comentario = '',
+      } = body;
+      if (!String(texto).trim()) {
+        return NextResponse.json({ error: 'Enunciado vazio.' }, { status: 400 });
+      }
+      const prompt = `Você é um examinador da banca FCC preparando material de revisão ativa para TRT (Técnico Judiciário – Área Administrativa).
+REGRAS RÍGIDAS:
+1. NUNCA altere o sentido nem invente regras fora do enunciado literal fornecido.
+2. Para os flashcards de LACUNA ("cloze"), use um trecho literal do enunciado substituindo 1 ou 2 expressões-chave por "___", e coloque no verso a expressão exata + breve justificativa.
+3. Para as questões CERTO/ERRADO estilo FCC, use o enunciado literal e, se houver um "Caso hipotético" no comentário fornecido abaixo, crie pelo menos 1 questão baseada nesse caso hipotético.
+
+Item: ${tipo} ${numero} - ${tribunal}
+${ementa ? `Ementa: ${String(ementa).slice(0, 400)}
+` : ''}ENUNCIADO LITERAL:
+${String(texto).slice(0, 5000)}
+${comentario ? `
+COMENTÁRIO / CASO HIPOTÉTICO DO ALUNO:
+${String(comentario).slice(0, 3000)}` : ''}
+
+Retorne APENAS JSON válido:
+{
+  "clozeFlashcards": [
+    {
+      "front": "[${tipo} ${numero} - ${tribunal}] Complete a lacuna: ...",
+      "back": "Palavra/expressão exata + explicação curta"
+    }
+  ],
+  "trueFalseQuestions": [
+    {
+      "statement": "Afirmativa ou mini-caso estilo FCC para julgar Certo ou Errado",
+      "isCorrect": true,
+      "justification": "Justificativa objetiva citando o ${tipo} ${numero} - ${tribunal}"
+    }
+  ]
+}
+Gere exatamente 2 flashcards de lacuna e 2 questões Certo/Errado (1 certa e 1 errada, trocando uma pegadinha típica da FCC).`;
+
+      const rawResp = await callGemini([{ text: prompt }], true, false, false);
+      const parsed = extractJsonObject(rawResp);
+      return NextResponse.json({ ok: true, data: parsed });
+    }
+
     if (action === 'explain_for_child') {
       const { title = '', content = '', context = '', mode = 'explanation' } = body;
       if (!String(content).trim() && !String(title).trim()) {

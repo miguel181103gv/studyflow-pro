@@ -963,7 +963,7 @@ export default function ConfigPage() {
           <div className="rounded-2xl subtle-surface border border-dashed border-theme p-5 text-center space-y-1">
             <p className="text-xs font-bold">Nenhum ponto de restauração salvo ainda</p>
             <p className="text-[11px] text-muted-theme">
-              Clique em &quot;Criar ponto agora&quot; ou aguarde o primeiro salvamento automático horário.
+              Clique em &quot;Criar ponto agora&quot; ou aguarde o primeiro salvamento automático (a cada 10 minutos).
             </p>
           </div>
         ) : (

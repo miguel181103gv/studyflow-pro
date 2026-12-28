@@ -1,6 +1,8 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { CLOUD_SYNC_EVENT } from '@/lib/cloudSync';
+import type { Enunciado } from '@/lib/jurisprudenciaParser';
 import { useProfile } from '@/components/ProfileProvider';
 import {
   addDaysISO,
@@ -69,7 +71,57 @@ function getSundayOfWeekISO(baseISO: string): string {
 }
 
 export default function EvolucaoPage() {
-  const { subjects, topics, studyLogs, errors } = useProfile();
+  const { profile, subjects, topics, studyLogs, errors } = useProfile();
+  const [jurisItems, setJurisItems] = useState<Enunciado[]>([]);
+
+  useEffect(() => {
+    const key = `sf_jurisprudencia_${profile?.id || 'default'}`;
+    const loadJuris = () => {
+      try {
+        const raw = localStorage.getItem(key);
+        const parsed: unknown = raw ? JSON.parse(raw) : [];
+        setJurisItems(Array.isArray(parsed) ? (parsed as Enunciado[]) : []);
+      } catch {
+        setJurisItems([]);
+      }
+    };
+    loadJuris();
+    window.addEventListener(CLOUD_SYNC_EVENT, loadJuris);
+    return () => window.removeEventListener(CLOUD_SYNC_EVENT, loadJuris);
+  }, [profile?.id]);
+
+  const jurisProgress = useMemo(() => {
+    const active = jurisItems.filter((i) => i.status !== 'cancelada');
+    const byTribunal = (['TST', 'STF', 'STJ'] as const).map((tr) => {
+      const list = active.filter((i) => i.tribunal === tr);
+      const read = list.filter((i) => i.lido).length;
+      const pct = list.length > 0 ? Math.round((read / list.length) * 100) : 0;
+      return { tribunal: tr, total: list.length, read, pct };
+    });
+
+    const subNameMap = new Map(subjects.map((s) => [s.id, s]));
+    const byMatMap = new Map<string, { name: string; color: string; total: number; read: number }>();
+    for (const it of active) {
+      const sub = subNameMap.get(it.materia);
+      const name = sub?.name || it.materia || 'Sem matéria';
+      const color = sub?.color || '#0d9488';
+      const cur = byMatMap.get(name) || { name, color, total: 0, read: 0 };
+      cur.total += 1;
+      if (it.lido) cur.read += 1;
+      byMatMap.set(name, cur);
+    }
+    const bySubject = Array.from(byMatMap.values())
+      .map((m) => ({ ...m, pct: m.total > 0 ? Math.round((m.read / m.total) * 100) : 0 }))
+      .sort((a, b) => b.total - a.total);
+
+    return {
+      total: jurisItems.length,
+      activeTotal: active.length,
+      readTotal: active.filter((i) => i.lido).length,
+      byTribunal,
+      bySubject,
+    };
+  }, [jurisItems, subjects]);
 
   const today = todayISO();
   const currentYear = Number(today.slice(0, 4)) || new Date().getFullYear();
@@ -1011,6 +1063,72 @@ export default function EvolucaoPage() {
                     <span className="font-extrabold text-rose-500">{c.value}</span>
                   </div>
                 ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Progresso de Jurisprudência por Tribunal e por Matéria */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="card-surface rounded-3xl p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-bold text-sm">Jurisprudência por Tribunal</h3>
+            <span className="text-[11px] font-bold text-teal-600 dark:text-teal-400">
+              {jurisProgress.readTotal}/{jurisProgress.activeTotal} lidos
+            </span>
+          </div>
+          {jurisProgress.total === 0 ? (
+            <p className="text-xs text-muted-theme">
+              Nenhum enunciado cadastrado na aba Jurisprudência ainda.
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              {jurisProgress.byTribunal.map((t) => (
+                <div key={t.tribunal} className="space-y-1">
+                  <div className="flex items-center justify-between text-xs gap-2">
+                    <span className="font-bold">{t.tribunal}</span>
+                    <span className="font-bold text-muted-theme">
+                      {t.read}/{t.total} ({t.pct}%)
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full subtle-surface overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-teal-500"
+                      style={{ width: `${t.pct}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="card-surface rounded-3xl p-5 space-y-3">
+          <h3 className="font-bold text-sm">Jurisprudência por Matéria</h3>
+          {jurisProgress.bySubject.length === 0 ? (
+            <p className="text-xs text-muted-theme">
+              Classifique seus enunciados por matéria para acompanhar a evolução aqui.
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              {jurisProgress.bySubject.map((m) => (
+                <div key={m.name} className="space-y-1">
+                  <div className="flex items-center justify-between text-xs gap-2">
+                    <span className="font-semibold truncate" title={m.name}>
+                      {m.name}
+                    </span>
+                    <span className="font-bold shrink-0 text-muted-theme">
+                      {m.read}/{m.total} ({m.pct}%)
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full subtle-surface overflow-hidden">
+                    <div
+                      className="h-full rounded-full"
+                      style={{ width: `${m.pct}%`, backgroundColor: m.color }}
+                    />
+                  </div>
+                </div>
+              ))}
             </div>
           )}
         </div>

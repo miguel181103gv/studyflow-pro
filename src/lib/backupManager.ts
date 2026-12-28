@@ -84,7 +84,7 @@ interface StoredSnapshotRecord {
   payload: BackupPayload;
 }
 
-export const AUTO_BACKUP_INTERVAL_MS = 60 * 60 * 1000; // 1 hora
+export const AUTO_BACKUP_INTERVAL_MS = 10 * 60 * 1000; // 10 minutos
 export const BACKUP_RETENTION_DAYS = 7;
 export const BACKUP_RETENTION_MS = BACKUP_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
@@ -223,7 +223,7 @@ export function buildBackupPayload(params: {
   const label =
     params.label ||
     (reason === 'auto'
-      ? 'Automático (horário)'
+      ? 'Automático (10 min)'
       : reason === 'pre-restore'
       ? 'Segurança pré-restauração'
       : 'Ponto manual');
@@ -361,7 +361,7 @@ function parseSnapshotFilename(name: string): { id: string; timestampMs: number;
 }
 
 function getReasonLabel(reason: BackupReason): string {
-  if (reason === 'auto') return 'Automático (horário)';
+  if (reason === 'auto') return 'Automático (10 min)';
   if (reason === 'pre-restore') return 'Segurança pré-restauração';
   return 'Ponto manual';
 }
