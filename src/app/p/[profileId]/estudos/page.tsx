@@ -1959,11 +1959,11 @@ export default function ProgressoEditalPage() {
                           <button
                             type="button"
                             onClick={() => toggleSubjectStandby(sub.id)}
-                            title="Deixar matéria em standby (pós-edital): remove das estatísticas, ciclo e progresso sem apagar nada"
+                            title="Deixar para Pós-Edital: remove das estatísticas, ciclo, agenda e progresso sem apagar nada"
                             className="px-2.5 py-1.5 rounded-xl subtle-surface hover:bg-amber-500/15 text-xs font-semibold inline-flex items-center gap-1 text-muted-theme hover:text-amber-500 transition"
                           >
                             <PauseCircle className="w-3.5 h-3.5" />
-                            Standby
+                            Deixar para Pós-Edital
                           </button>
                           <button
                             type="button"
@@ -2622,7 +2622,7 @@ export default function ProgressoEditalPage() {
               <div>
                 <h2 className="font-bold text-sm flex items-center gap-2 text-amber-600 dark:text-amber-400">
                   <PauseCircle className="w-4 h-4" />
-                  Matérias em Standby / Pós-Edital ({standbySubjects.length})
+                  Deixadas para Pós-Edital ({standbySubjects.length})
                 </h2>
                 <p className="text-xs text-muted-theme mt-0.5">
                   Fora das estatísticas, ciclo, agenda, revisões e progresso. Todos os tópicos, anotações e questões continuam salvos para quando você quiser voltar.

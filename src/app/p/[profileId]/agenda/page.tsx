@@ -36,6 +36,8 @@ import {
   RefreshCw,
   Pencil,
   ArrowRightCircle,
+  LayoutGrid,
+  RotateCcw,
 } from 'lucide-react';
 
 interface ScheduledBlock {
@@ -101,6 +103,8 @@ interface StudyPlan {
   subjectsPerDay?: number;
   accountForStudied?: boolean;
   followCycle?: boolean;
+  useCustomTemplate?: boolean;
+  customWeeklyTemplate?: Record<number, string[]>;
   startDate: string;
   estimatedEndDate: string;
   completedBlockIds: string[];
@@ -278,6 +282,24 @@ export default function AgendaPage() {
   const [wizStartDate, setWizStartDate] = useState(today);
   const [wizDragId, setWizDragId] = useState<string | null>(null);
 
+  // Editor de Modelo Semanal Personalizado (agenda fictícia arrastável)
+  const [showModelEditor, setShowModelEditor] = useState(false);
+  const [draftWeeklyModel, setDraftWeeklyModel] = useState<Record<number, string[]>>({
+    0: [],
+    1: [],
+    2: [],
+    3: [],
+    4: [],
+    5: [],
+    6: [],
+  });
+  const [dragModelItem, setDragModelItem] = useState<
+    | { source: 'palette'; subjectId: string }
+    | { source: 'day'; fromDow: number; fromIndex: number; subjectId: string }
+    | null
+  >(null);
+  const [dragOverDow, setDragOverDow] = useState<number | null>(null);
+
   useEffect(() => {
     setActiveTab(isSchoolOrCollege ? 'aulas' : 'cronograma');
   }, [isSchoolOrCollege]);
@@ -332,6 +354,99 @@ export default function AgendaPage() {
     if (!activePlan) return;
     const nextPlans = store.plans.map((p) => (p.id === activePlan.id ? updater(p) : p));
     saveStore({ ...store, plans: nextPlans });
+  }
+
+  function openModelEditor() {
+    if (!activePlan) return;
+    const validIds = new Set(subjects.map((s) => s.id));
+    const base: Record<number, string[]> = { 0: [], 1: [], 2: [], 3: [], 4: [], 5: [], 6: [] };
+    if (activePlan.customWeeklyTemplate) {
+      for (let d = 0; d <= 6; d++) {
+        base[d] = (activePlan.customWeeklyTemplate[d] || []).filter((id) => validIds.has(id));
+      }
+    }
+    setDraftWeeklyModel(base);
+    setDragModelItem(null);
+    setDragOverDow(null);
+    setShowModelEditor(true);
+  }
+
+  function addSubjectToDraftDay(dow: number, subjectId: string) {
+    if (!subjectId) return;
+    setDraftWeeklyModel((prev) => ({
+      ...prev,
+      [dow]: [...(prev[dow] || []), subjectId],
+    }));
+  }
+
+  function removeSubjectFromDraftDay(dow: number, index: number) {
+    setDraftWeeklyModel((prev) => ({
+      ...prev,
+      [dow]: (prev[dow] || []).filter((_, i) => i !== index),
+    }));
+  }
+
+  function moveSubjectInDraftDay(dow: number, index: number, dir: -1 | 1) {
+    setDraftWeeklyModel((prev) => {
+      const list = [...(prev[dow] || [])];
+      const target = index + dir;
+      if (target < 0 || target >= list.length) return prev;
+      [list[index], list[target]] = [list[target], list[index]];
+      return { ...prev, [dow]: list };
+    });
+  }
+
+  function handleDropOnDraftDay(targetDow: number) {
+    if (!dragModelItem) return;
+    if (dragModelItem.source === 'palette') {
+      addSubjectToDraftDay(targetDow, dragModelItem.subjectId);
+    } else {
+      const { fromDow, fromIndex, subjectId } = dragModelItem;
+      if (fromDow === targetDow) {
+        setDragModelItem(null);
+        setDragOverDow(null);
+        return;
+      }
+      setDraftWeeklyModel((prev) => {
+        const nextFrom = (prev[fromDow] || []).filter((_, i) => i !== fromIndex);
+        const nextTo = [...(prev[targetDow] || []), subjectId];
+        return { ...prev, [fromDow]: nextFrom, [targetDow]: nextTo };
+      });
+    }
+    setDragModelItem(null);
+    setDragOverDow(null);
+  }
+
+  function saveCustomWeeklyModel() {
+    if (!activePlan) return;
+    const totalPlaced = Object.values(draftWeeklyModel).reduce((acc, arr) => acc + arr.length, 0);
+    if (totalPlaced === 0) {
+      notify('Arraste ou adicione pelo menos uma matéria na semana modelo antes de salvar.', 'info');
+      return;
+    }
+    const cleaned: Record<number, string[]> = {};
+    for (let d = 0; d <= 6; d++) {
+      cleaned[d] = [...(draftWeeklyModel[d] || [])];
+    }
+    updateActivePlan((p) => ({
+      ...p,
+      useCustomTemplate: true,
+      customWeeklyTemplate: cleaned,
+      movedOverrides: {},
+    }));
+    setShowModelEditor(false);
+    notify('Modelo semanal salvo e replicado para toda a agenda! Você pode editar ou voltar ao normal quando quiser.', 'success');
+  }
+
+  function restoreNormalAgendaModel() {
+    if (!activePlan) return;
+    updateActivePlan((p) => ({
+      ...p,
+      useCustomTemplate: false,
+      movedOverrides: {},
+    }));
+    setShowModelEditor(false);
+    notify('Agenda restaurada para o modelo automático normal!', 'success');
   }
 
   async function selectPlan(plan: StudyPlan) {
@@ -646,6 +761,70 @@ export default function AgendaPage() {
     };
 
     const roundToHalfHour = (min: number) => Math.max(30, Math.round(min / 30) * 30);
+
+    if (activePlan.useCustomTemplate && activePlan.customWeeklyTemplate) {
+      const tpl = activePlan.customWeeklyTemplate;
+      const defaultMin = roundToHalfHour(activePlan.blockMinutes || 90);
+      const totalDays = Math.max(84, daysBetween(genStart, today) + 60);
+
+      for (let dayOffset = 0; dayOffset < totalDays; dayOffset++) {
+        const iso = addDaysISO(genStart, dayOffset);
+        const dow = parseISO(iso).getDay();
+        const daySubIds = tpl[dow] || [];
+        const skippedForDay = new Set(activePlan.skippedSubjectsByDate?.[iso] || []);
+        const pinnedIds = activePlan.pinnedSubjectsByDate?.[iso] || [];
+
+        daySubIds.forEach((subId, idx) => {
+          if (skippedForDay.has(subId)) return;
+          const sub = subjects.find((s) => s.id === subId);
+          if (!sub) return;
+          const id = `${activePlan.id}-tpl-${iso}-${idx}`;
+          const finalDate = overrides[id] || iso;
+          const syncInfo = resolveCycleSync(id, finalDate, sub.id);
+          out.push({
+            id,
+            date: finalDate,
+            subjectId: sub.id,
+            name: sub.name,
+            color: sub.color,
+            minutes: syncInfo.loggedMinutes ?? defaultMin,
+            done: syncInfo.done,
+            overdue: !syncInfo.done && finalDate < today,
+            loggedMinutes: syncInfo.loggedMinutes,
+            loggedTopics: syncInfo.loggedTopics,
+            loggedQuestions: syncInfo.loggedQuestions,
+            loggedStopPoint: syncInfo.loggedStopPoint,
+            loggedMethod: syncInfo.loggedMethod,
+          });
+        });
+
+        pinnedIds.forEach((pinId, pIdx) => {
+          const pinSub = subjects.find((s) => s.id === pinId);
+          if (!pinSub) return;
+          const id = `${activePlan.id}-pin-${iso}-${pIdx}`;
+          const finalDate = overrides[id] || iso;
+          const syncInfo = resolveCycleSync(id, finalDate, pinSub.id);
+          out.push({
+            id,
+            date: finalDate,
+            subjectId: pinSub.id,
+            name: pinSub.name,
+            color: pinSub.color,
+            minutes: syncInfo.loggedMinutes ?? defaultMin,
+            done: syncInfo.done,
+            overdue: !syncInfo.done && finalDate < today,
+            loggedMinutes: syncInfo.loggedMinutes,
+            loggedTopics: syncInfo.loggedTopics,
+            loggedQuestions: syncInfo.loggedQuestions,
+            loggedStopPoint: syncInfo.loggedStopPoint,
+            loggedMethod: syncInfo.loggedMethod,
+          });
+        });
+      }
+
+      appendExtraLoggedBlocks();
+      return out;
+    }
 
     if (activePlan.followCycle) {
       // Rotação limpa por matéria (sem pesar por horas/minutos — evita repetir a mesma matéria 2 dias seguidos)
@@ -2050,7 +2229,11 @@ export default function AgendaPage() {
                     type="button"
                     onClick={() => {
                       const nextFollow = !activePlan.followCycle;
-                      updateActivePlan((p) => ({ ...p, followCycle: nextFollow }));
+                      updateActivePlan((p) => ({
+                        ...p,
+                        followCycle: nextFollow,
+                        useCustomTemplate: nextFollow ? false : p.useCustomTemplate,
+                      }));
                       notify(
                         nextFollow
                           ? 'Agenda sincronizada ao vivo com a ordem e as horas do seu Ciclo de Estudos!'
@@ -2070,6 +2253,32 @@ export default function AgendaPage() {
                       ? 'Seguindo Ciclo de Estudos'
                       : 'Seguir Ciclo de Estudos'}
                   </button>
+                  <button
+                    type="button"
+                    onClick={openModelEditor}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-1.5 border transition ${
+                      activePlan.useCustomTemplate
+                        ? 'bg-violet-600/15 border-violet-500/45 text-violet-700 dark:text-violet-300'
+                        : 'subtle-surface border-theme text-muted-theme hover:text-[var(--text-main)] hover:border-violet-500/40'
+                    }`}
+                    title="Monte sua própria semana fictícia arrastando as matérias e replique automaticamente para toda a agenda"
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                    {activePlan.useCustomTemplate
+                      ? 'Modelo Personalizado (Editar)'
+                      : 'Alterar Modelo'}
+                  </button>
+                  {activePlan.useCustomTemplate && (
+                    <button
+                      type="button"
+                      onClick={restoreNormalAgendaModel}
+                      className="px-3 py-1.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-1.5 border border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 transition"
+                      title="Desativa o modelo personalizado e volta para a agenda automática normal"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Voltar ao normal
+                    </button>
+                  )}
                   {todayPendingBlocks.length > 0 && (
                     <button
                       type="button"
@@ -3504,6 +3713,238 @@ export default function AgendaPage() {
                   {editingPlanId ? 'Salvar Alterações' : 'Criar Cronograma'}
                 </button>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+      {showModelEditor && activePlan && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+          <div className="glass-card border border-theme rounded-3xl w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-5 py-4 border-b border-theme flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-extrabold flex items-center gap-2">
+                  <LayoutGrid className="w-5 h-5 text-violet-500" />
+                  Alterar Modelo Semanal da Agenda
+                </h2>
+                <p className="text-xs text-muted-theme mt-0.5">
+                  Arraste as matérias para os dias da semana fictícia abaixo (pode repetir a mesma matéria em vários dias para focar). Ao salvar, esse modelo será replicado automaticamente para toda a agenda.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowModelEditor(false)}
+                className="p-2 rounded-xl subtle-surface text-muted-theme hover:text-[var(--text-main)]"
+                title="Fechar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-5 flex-1">
+              {/* Paleta de matérias arrastáveis */}
+              <div className="rounded-2xl border border-theme subtle-surface p-3.5">
+                <div className="flex items-center justify-between gap-2 mb-2.5 flex-wrap">
+                  <span className="text-xs font-bold uppercase tracking-wider text-muted-theme">
+                    Suas Matérias — arraste para os dias abaixo
+                  </span>
+                  <span className="text-[11px] text-muted-theme">
+                    Dica: no celular você também pode usar &quot;+ Adicionar&quot; em cada dia
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {subjects.map((sub) => (
+                    <div
+                      key={sub.id}
+                      draggable
+                      onDragStart={(e) => {
+                        e.dataTransfer.effectAllowed = 'copy';
+                        setDragModelItem({ source: 'palette', subjectId: sub.id });
+                      }}
+                      onDragEnd={() => {
+                        setDragModelItem(null);
+                        setDragOverDow(null);
+                      }}
+                      className="cursor-grab active:cursor-grabbing px-3 py-1.5 rounded-xl border border-theme bg-[var(--bg-card)] hover:border-violet-500/50 text-xs font-semibold inline-flex items-center gap-2 shadow-sm select-none transition"
+                      title="Arraste para qualquer dia da semana abaixo"
+                    >
+                      <GripVertical className="w-3.5 h-3.5 text-muted-theme opacity-60" />
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: sub.color }}
+                      />
+                      <span className="truncate max-w-[200px]">{sub.name}</span>
+                    </div>
+                  ))}
+                  {subjects.length === 0 && (
+                    <span className="text-xs text-muted-theme">
+                      Nenhuma matéria cadastrada ainda neste perfil.
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Grade da semana fictícia (Seg a Dom) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2.5">
+                {[1, 2, 3, 4, 5, 6, 0].map((dow) => {
+                  const items = draftWeeklyModel[dow] || [];
+                  const isOver = dragOverDow === dow;
+                  return (
+                    <div
+                      key={dow}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        if (dragOverDow !== dow) setDragOverDow(dow);
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverDow === dow) setDragOverDow(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        handleDropOnDraftDay(dow);
+                      }}
+                      className={`rounded-2xl border p-2.5 flex flex-col min-h-[240px] transition ${
+                        isOver
+                          ? 'border-violet-500 bg-violet-500/10 ring-2 ring-violet-500/30'
+                          : 'border-theme bg-[var(--bg-card)]/70'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between pb-2 mb-2 border-b border-theme">
+                        <span className="text-xs font-extrabold">{DAY_LABELS[dow]}</span>
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md subtle-surface text-muted-theme">
+                          {items.length} {items.length === 1 ? 'mat.' : 'mats.'}
+                        </span>
+                      </div>
+
+                      <div className="space-y-1.5 flex-1">
+                        {items.length === 0 && (
+                          <div className="h-full min-h-[90px] rounded-xl border border-dashed border-theme flex items-center justify-center text-center p-2 text-[11px] text-muted-theme">
+                            Arraste matérias aqui (ou folga)
+                          </div>
+                        )}
+                        {items.map((subId, idx) => {
+                          const sub = subjects.find((s) => s.id === subId);
+                          if (!sub) return null;
+                          return (
+                            <div
+                              key={`${dow}-${subId}-${idx}`}
+                              draggable
+                              onDragStart={(e) => {
+                                e.dataTransfer.effectAllowed = 'move';
+                                setDragModelItem({
+                                  source: 'day',
+                                  fromDow: dow,
+                                  fromIndex: idx,
+                                  subjectId: subId,
+                                });
+                              }}
+                              onDragEnd={() => {
+                                setDragModelItem(null);
+                                setDragOverDow(null);
+                              }}
+                              className="group cursor-grab active:cursor-grabbing rounded-xl border border-theme subtle-surface p-2 text-[11px] font-semibold flex flex-col gap-1.5"
+                              style={{ borderLeftWidth: '3px', borderLeftColor: sub.color }}
+                            >
+                              <div className="flex items-start justify-between gap-1">
+                                <span className="leading-snug break-words">{sub.name}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => removeSubjectFromDraftDay(dow, idx)}
+                                  className="text-muted-theme hover:text-rose-500 shrink-0 p-0.5"
+                                  title="Remover deste dia"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </div>
+                              {items.length > 1 && (
+                                <div className="flex items-center justify-end gap-1 opacity-75">
+                                  <button
+                                    type="button"
+                                    disabled={idx === 0}
+                                    onClick={() => moveSubjectInDraftDay(dow, idx, -1)}
+                                    className="p-0.5 rounded hover:bg-black/10 disabled:opacity-30"
+                                    title="Subir"
+                                  >
+                                    <ArrowUp className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={idx === items.length - 1}
+                                    onClick={() => moveSubjectInDraftDay(dow, idx, 1)}
+                                    className="p-0.5 rounded hover:bg-black/10 disabled:opacity-30"
+                                    title="Descer"
+                                  >
+                                    <ArrowDown className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="pt-2 mt-2 border-t border-theme">
+                        <select
+                          value=""
+                          onChange={(e) => {
+                            if (e.target.value) {
+                              addSubjectToDraftDay(dow, e.target.value);
+                            }
+                          }}
+                          className="w-full text-[11px] rounded-lg border border-theme subtle-surface px-2 py-1.5 text-muted-theme focus:outline-none focus:border-violet-500"
+                        >
+                          <option value="">+ Adicionar matéria...</option>
+                          {subjects.map((sub) => (
+                            <option key={sub.id} value={sub.id}>
+                              {sub.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="px-5 py-4 border-t border-theme flex items-center justify-between gap-3 flex-wrap bg-[var(--bg-card)]/60">
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDraftWeeklyModel({ 0: [], 1: [], 2: [], 3: [], 4: [], 5: [], 6: [] })
+                  }
+                  className="px-3 py-2 rounded-xl border border-theme subtle-surface text-xs font-bold text-muted-theme hover:text-[var(--text-main)]"
+                >
+                  Limpar semana
+                </button>
+                {activePlan.useCustomTemplate && (
+                  <button
+                    type="button"
+                    onClick={restoreNormalAgendaModel}
+                    className="px-3 py-2 rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 text-xs font-bold inline-flex items-center gap-1.5"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Voltar para agenda normal
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowModelEditor(false)}
+                  className="px-4 py-2 rounded-xl border border-theme subtle-surface text-xs font-bold text-muted-theme hover:text-[var(--text-main)]"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={saveCustomWeeklyModel}
+                  className="px-5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm"
+                >
+                  <Check className="w-4 h-4" />
+                  Salvar e replicar na agenda
+                </button>
+              </div>
             </div>
           </div>
         </div>

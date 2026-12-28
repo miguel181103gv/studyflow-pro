@@ -1875,7 +1875,7 @@ export function ProfileProvider({
           if (stopwatch.subjectId === subjectId && stopwatch.running) {
             pauseStopwatch();
           }
-          notify(`"${subName}" colocada em standby (pós-edital).`, 'info');
+          notify(`"${subName}" deixada para Pós-Edital.`, 'info');
         }
         return next;
       });
