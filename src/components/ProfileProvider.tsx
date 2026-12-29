@@ -8,6 +8,7 @@ import {
   mergeGeneratedSimuladosFromCloud,
   mergeJurisprudenciaFromCloud,
   mergeRedacoesFromCloud,
+  mergeCycleResetFromCloud,
   mergeLeiSecaFromCloud,
   mergeQuestionsFromCloud,
   mergeStandbySubjectsFromCloud,
@@ -603,6 +604,7 @@ export function ProfileProvider({
     const partialSyncRow = allReports.find((r) => String(r.period_type) === '__SYNC_PARTIAL_TOPICS__');
     const jurisSyncRow = allReports.find((r) => String(r.period_type) === '__SYNC_JURISPRUDENCIA__');
     const redacoesSyncRow = allReports.find((r) => String(r.period_type) === '__SYNC_REDACOES__');
+    const cycleResetSyncRow = allReports.find((r) => String(r.period_type) === '__SYNC_CYCLE_RESET__');
     mergeTopicNotesFromCloud(user.id, profileId, notesSyncRow?.content_markdown);
     mergeQuestionsFromCloud(user.id, profileId, questionsSyncRow?.content_markdown);
     mergeLeiSecaFromCloud(user.id, profileId, leiSecaSyncRow?.content_markdown);
@@ -610,6 +612,7 @@ export function ProfileProvider({
     mergeGeneratedSimuladosFromCloud(user.id, profileId, simGenSyncRow?.content_markdown);
     mergeJurisprudenciaFromCloud(user.id, profileId, jurisSyncRow?.content_markdown);
     mergeRedacoesFromCloud(user.id, profileId, redacoesSyncRow?.content_markdown);
+    mergeCycleResetFromCloud(user.id, profileId, cycleResetSyncRow?.content_markdown);
     const mergedStandby = mergeStandbySubjectsFromCloud(
       user.id,
       profileId,
@@ -654,8 +657,27 @@ export function ProfileProvider({
     }
   }, [profileId, applyOfflineFallback]);
 
+  const lastAutoRefreshAtRef = useRef<number>(Date.now());
+
   useEffect(() => {
+    lastAutoRefreshAtRef.current = Date.now();
     refreshAll();
+  }, [refreshAll]);
+
+  useEffect(() => {
+    const maybeRefreshFromCloud = () => {
+      if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastAutoRefreshAtRef.current < 30000) return;
+      lastAutoRefreshAtRef.current = now;
+      void refreshAll();
+    };
+    document.addEventListener('visibilitychange', maybeRefreshFromCloud);
+    window.addEventListener('focus', maybeRefreshFromCloud);
+    return () => {
+      document.removeEventListener('visibilitychange', maybeRefreshFromCloud);
+      window.removeEventListener('focus', maybeRefreshFromCloud);
+    };
   }, [refreshAll]);
 
   useEffect(() => {
@@ -1267,11 +1289,15 @@ export function ProfileProvider({
   ) => {
     await withSync(async () => {
       const supabase = createClient();
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('study_logs')
         .insert({ ...payload, user_id: userId, profile_id: profileId })
         .select('*')
         .single();
+      if (error) {
+        notify(`Erro ao salvar sessão na nuvem: ${error.message}`, 'error');
+        return;
+      }
       if (data) {
         setStudyLogs((prev) => [data as StudyLog, ...prev]);
         notify('Sessão salva na nuvem!');

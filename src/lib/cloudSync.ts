@@ -12,7 +12,8 @@ export type CloudSyncScope =
   | 'simulados-gen'
   | 'standby'
   | 'jurisprudencia'
-  | 'redacoes';
+  | 'redacoes'
+  | 'cycle-reset';
 
 export function dispatchCloudSync(scope: CloudSyncScope) {
   if (typeof window === 'undefined') return;
@@ -790,4 +791,94 @@ export function mergeRedacoesFromCloud(
     pushRedacoesToCloud(userId, profileId);
   }
   dispatchCloudSync('redacoes');
+}
+
+// ---------------------------------------------------------------------------
+// 9. CICLO DE ESTUDOS (Marco de Reinício e Número do Ciclo)
+// ---------------------------------------------------------------------------
+interface CycleResetCloudPayload {
+  resetAt: string | null;
+  cycleNumber: number;
+  updatedAt: number;
+}
+
+export function pushCycleResetToCloud(userId: string, profileId: string) {
+  if (!userId || !profileId) return;
+  schedulePush(`cycle-reset:${profileId}`, async () => {
+    const raw = safeReadJson<{ resetAt?: string | null; cycleNumber?: number; updatedAt?: number } | null>(
+      `sf_cycle_reset_${profileId}`,
+      null
+    );
+    const payload: CycleResetCloudPayload = {
+      resetAt: raw?.resetAt || null,
+      cycleNumber: raw?.cycleNumber || 1,
+      updatedAt: raw?.updatedAt || Date.now(),
+    };
+    await upsertSyncRow(
+      userId,
+      profileId,
+      '__SYNC_CYCLE_RESET__',
+      'Sincronização Ciclo de Estudos',
+      payload
+    );
+  });
+}
+
+export function mergeCycleResetFromCloud(
+  userId: string,
+  profileId: string,
+  cloudContent: string | null | undefined
+) {
+  const local = safeReadJson<{ resetAt?: string | null; cycleNumber?: number; updatedAt?: number } | null>(
+    `sf_cycle_reset_${profileId}`,
+    null
+  );
+  let cloud: CycleResetCloudPayload | null = null;
+  if (cloudContent) {
+    try {
+      const parsed = JSON.parse(cloudContent);
+      if (parsed && typeof parsed === 'object') {
+        cloud = {
+          resetAt: typeof parsed.resetAt === 'string' ? parsed.resetAt : null,
+          cycleNumber: Number(parsed.cycleNumber) || 1,
+          updatedAt: Number(parsed.updatedAt) || 0,
+        };
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const localTs = local?.updatedAt || (local?.resetAt ? Date.parse(local.resetAt) || 0 : 0);
+  const cloudTs = cloud?.updatedAt || (cloud?.resetAt ? Date.parse(cloud.resetAt) || 0 : 0);
+
+  let winner: CycleResetCloudPayload | null = null;
+  let shouldPush = false;
+
+  if (cloud && (!local || cloudTs >= localTs)) {
+    winner = cloud;
+  } else if (local) {
+    winner = {
+      resetAt: local.resetAt || null,
+      cycleNumber: Number(local.cycleNumber) || 1,
+      updatedAt: localTs || Date.now(),
+    };
+    shouldPush = true;
+  }
+
+  if (winner) {
+    if (winner.resetAt) {
+      safeWriteJson(`sf_cycle_reset_${profileId}`, winner);
+    } else if (typeof window !== 'undefined') {
+      try {
+        localStorage.removeItem(`sf_cycle_reset_${profileId}`);
+      } catch {
+        // ignore
+      }
+    }
+    if (shouldPush && userId) {
+      pushCycleResetToCloud(userId, profileId);
+    }
+    dispatchCloudSync('cycle-reset');
+  }
 }

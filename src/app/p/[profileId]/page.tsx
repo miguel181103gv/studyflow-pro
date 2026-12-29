@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useProfile } from '@/components/ProfileProvider';
+import { CLOUD_SYNC_EVENT } from '@/lib/cloudSync';
 import { getStudyMode } from '@/lib/studyModes';
 import {
   calcAccuracy,
@@ -138,6 +139,27 @@ export default function DashboardPage() {
     } catch {
       // ignore
     }
+  }, [profile?.id]);
+
+  useEffect(() => {
+    if (!profile?.id) return;
+    const onCycleSync = (e: Event) => {
+      const detail = (e as CustomEvent<{ key?: string }>).detail;
+      if (detail?.key && detail.key !== 'cycle-reset') return;
+      try {
+        const rawCycle = localStorage.getItem(`sf_cycle_reset_${profile.id}`);
+        if (rawCycle) {
+          const parsedCycle = JSON.parse(rawCycle);
+          setCycleResetAt(parsedCycle?.resetAt || null);
+        } else {
+          setCycleResetAt(null);
+        }
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener(CLOUD_SYNC_EVENT, onCycleSync);
+    return () => window.removeEventListener(CLOUD_SYNC_EVENT, onCycleSync);
   }, [profile?.id]);
 
   const upcomingAgendaTasks = agendaItems

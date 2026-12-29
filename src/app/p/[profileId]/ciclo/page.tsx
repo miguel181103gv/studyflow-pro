@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useProfile } from '@/components/ProfileProvider';
+import { CLOUD_SYNC_EVENT, pushCycleResetToCloud } from '@/lib/cloudSync';
 import { useGlobal } from '@/components/GlobalProvider';
 import { addDaysISO, formatDurationHMS, formatDurationHM, formatDateBR, todayISO } from '@/lib/utils';
 import {
@@ -109,19 +110,30 @@ export default function CicloPage() {
   const [cycleNumber, setCycleNumber] = useState<number>(1);
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(cycleResetKey);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        setCycleResetAt(parsed.resetAt || null);
-        setCycleNumber(parsed.cycleNumber || 1);
-      } else {
-        setCycleResetAt(null);
-        setCycleNumber(1);
+    const loadCycleReset = () => {
+      try {
+        const raw = localStorage.getItem(cycleResetKey);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          setCycleResetAt(parsed.resetAt || null);
+          setCycleNumber(parsed.cycleNumber || 1);
+        } else {
+          setCycleResetAt(null);
+          setCycleNumber(1);
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
-    }
+    };
+    loadCycleReset();
+    const onSync = (e: Event) => {
+      const detail = (e as CustomEvent<{ key?: string }>).detail;
+      if (!detail?.key || detail.key === 'cycle-reset') {
+        loadCycleReset();
+      }
+    };
+    window.addEventListener(CLOUD_SYNC_EVENT, onSync);
+    return () => window.removeEventListener(CLOUD_SYNC_EVENT, onSync);
   }, [cycleResetKey]);
 
   function handleResetCycle() {
@@ -139,27 +151,36 @@ export default function CicloPage() {
     try {
       localStorage.setItem(
         cycleResetKey,
-        JSON.stringify({ resetAt: nowIso, cycleNumber: nextNum })
+        JSON.stringify({ resetAt: nowIso, cycleNumber: nextNum, updatedAt: Date.now() })
       );
     } catch {
       // ignore
     }
+    if (profile?.user_id && profile?.id) {
+      pushCycleResetToCloud(profile.user_id, profile.id);
+    }
     const prevReset = cycleResetAt;
     const prevNum = cycleNumber;
     notify(
-      `Ciclo #${nextNum} iniciado! Suas horas anteriores continuam salvas nas estatísticas.`,
+      `Ciclo #${nextNum} iniciado e sincronizado na nuvem! Suas horas anteriores continuam salvas nas estatísticas.`,
       'success',
       () => {
         setCycleResetAt(prevReset);
         setCycleNumber(prevNum);
         try {
           if (prevReset) {
-            localStorage.setItem(cycleResetKey, JSON.stringify({ resetAt: prevReset, cycleNumber: prevNum }));
+            localStorage.setItem(
+              cycleResetKey,
+              JSON.stringify({ resetAt: prevReset, cycleNumber: prevNum, updatedAt: Date.now() })
+            );
           } else {
             localStorage.removeItem(cycleResetKey);
           }
         } catch {
           // ignore
+        }
+        if (profile?.user_id && profile?.id) {
+          pushCycleResetToCloud(profile.user_id, profile.id);
         }
       }
     );
@@ -183,9 +204,14 @@ export default function CicloPage() {
         return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
       })()
     : null;
+  const resetTs = cycleResetAt ? Date.parse(cycleResetAt) : NaN;
   const cycleLogs = (cycleResetAt
     ? studyLogs.filter((l) => {
         if (resetLocalDate && l.study_date && l.study_date < resetLocalDate) return false;
+        const logTs = Date.parse(l.created_at);
+        if (!Number.isNaN(resetTs) && !Number.isNaN(logTs)) {
+          return logTs >= resetTs;
+        }
         return l.created_at > cycleResetAt;
       })
     : studyLogs
