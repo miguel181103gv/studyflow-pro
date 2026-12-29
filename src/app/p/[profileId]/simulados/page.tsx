@@ -2739,7 +2739,6 @@ export default function SimuladosPage() {
         return (
           <div
             className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 overflow-y-auto"
-            onClick={() => setLinkingSimId(null)}
           >
             <div
               className="w-full max-w-xl rounded-3xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0f172a] text-slate-900 dark:text-slate-100 p-6 space-y-4 my-8 shadow-2xl"

@@ -77,7 +77,6 @@ export function TopicStudyStatusModal({
   return (
     <div
       className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4"
-      onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}

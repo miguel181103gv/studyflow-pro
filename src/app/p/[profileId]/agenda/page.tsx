@@ -3528,7 +3528,6 @@ export default function AgendaPage() {
       {addSubjectDateIso && activePlan && (
         <div
           className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setAddSubjectDateIso(null)}
         >
           <div
             className="card-surface w-full max-w-md rounded-3xl p-5 space-y-4 shadow-2xl animate-pop-in max-h-[85vh] flex flex-col"

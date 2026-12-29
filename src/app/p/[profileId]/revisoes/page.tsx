@@ -862,7 +862,6 @@ ${q.statement}`;
         return (
           <div
             className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
-            onClick={() => setBulkPostponeOpen(false)}
           >
             <div
               onClick={(e) => e.stopPropagation()}
@@ -981,7 +980,6 @@ ${q.statement}`;
         return (
           <div
             className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
-            onClick={() => setPostponeRevId(null)}
           >
             <div
               onClick={(e) => e.stopPropagation()}

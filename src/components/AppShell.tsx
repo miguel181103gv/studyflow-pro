@@ -154,6 +154,34 @@ export function AppShell({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
+
+  // Tecla ESC fecha o modal aberto mais ao topo (sem fechar ao clicar fora)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      const overlays = Array.from(document.querySelectorAll<HTMLElement>('div.fixed.inset-0'));
+      if (overlays.length === 0) return;
+      const topOverlay = overlays[overlays.length - 1];
+      const buttons = Array.from(topOverlay.querySelectorAll<HTMLButtonElement>('button'));
+      const closeBtn =
+        buttons.find((b) => {
+          const aria = (b.getAttribute('aria-label') || '').toLowerCase();
+          const title = (b.getAttribute('title') || '').toLowerCase();
+          return aria.includes('fechar') || title.includes('fechar');
+        }) ||
+        buttons.find((b) => b.querySelector('svg.lucide-x') !== null) ||
+        buttons.find((b) => {
+          const txt = (b.textContent || '').trim().toLowerCase();
+          return txt === 'cancelar' || txt === 'fechar';
+        });
+      if (closeBtn) {
+        e.preventDefault();
+        closeBtn.click();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
   const router = useRouter();
   const {
     userId,
@@ -1173,13 +1201,22 @@ export function AppShell({
       {showStopStopwatchModal && stopwatch.subjectId && (
         <div
           className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setShowStopStopwatchModal(false)}
         >
           <div
             className="card-surface w-full max-w-md rounded-3xl p-6 space-y-4 shadow-2xl animate-pop-in"
             onClick={(e) => e.stopPropagation()}
           >
-            <h2 className="text-lg font-bold">Encerrar cronômetro?</h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-lg font-bold">Encerrar cronômetro?</h2>
+              <button
+                type="button"
+                aria-label="Fechar"
+                onClick={() => setShowStopStopwatchModal(false)}
+                className="p-1.5 rounded-xl subtle-surface hover:opacity-80"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
             <p className="text-sm text-muted-theme leading-relaxed">
               Você tem <strong>{formatDurationHMS(stopwatch.elapsedSeconds)}</strong> registrados em{' '}
               <strong>{stopwatch.subjectId === '__REVIEW_GENERAL__' ? 'Revisão Geral' : activeSubject?.name || 'sua sessão atual'}</strong>. Deseja salvar este estudo ou descartar?

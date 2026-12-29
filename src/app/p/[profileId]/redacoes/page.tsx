@@ -671,7 +671,6 @@ export default function RedacoesPage() {
       {viewingItem && (
         <div
           className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
-          onClick={() => setViewingItem(null)}
         >
           <div
             className="w-full max-w-4xl rounded-3xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0f172a] text-slate-900 dark:text-slate-100 shadow-2xl max-h-[92vh] flex flex-col overflow-hidden"
@@ -884,7 +883,6 @@ export default function RedacoesPage() {
       {zoomImageUrl && (
         <div
           className="fixed inset-0 z-[60] bg-black/90 flex items-center justify-center p-4"
-          onClick={() => setZoomImageUrl(null)}
         >
           <button
             type="button"

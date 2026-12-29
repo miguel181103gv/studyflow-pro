@@ -1982,7 +1982,6 @@ ${efStatement.trim()}`
       {editingFullEntry && (
         <div
           className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4 overflow-hidden"
-          onClick={() => setEditingFullEntry(null)}
         >
           <form
             onSubmit={handleSaveFullEdit}

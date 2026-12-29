@@ -1701,7 +1701,6 @@ export default function CicloPage() {
       {showReviewModal && (
         <div
           className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setShowReviewModal(false)}
         >
           <form
             onSubmit={(e) => void handleSaveReviewSession(e)}
@@ -2042,13 +2041,22 @@ export default function CicloPage() {
       {showStopChoiceModal && stopwatch.subjectId && (
         <div
           className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setShowStopChoiceModal(false)}
         >
           <div
             className="card-surface w-full max-w-md rounded-3xl p-6 space-y-4 shadow-2xl animate-pop-in"
             onClick={(e) => e.stopPropagation()}
           >
-            <h2 className="text-lg font-bold">Encerrar cronômetro?</h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-lg font-bold">Encerrar cronômetro?</h2>
+              <button
+                type="button"
+                aria-label="Fechar"
+                onClick={() => setShowStopChoiceModal(false)}
+                className="p-1.5 rounded-xl subtle-surface hover:opacity-80"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
             <p className="text-sm text-muted-theme leading-relaxed">
               Você tem <strong>{formatDurationHMS(stopwatch.elapsedSeconds)}</strong> registrados. Deseja salvar este estudo ou descartar a sessão?
             </p>

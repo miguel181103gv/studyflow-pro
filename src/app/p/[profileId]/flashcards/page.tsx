@@ -1924,7 +1924,6 @@ export default function FlashcardsPage() {
         return (
           <div
             className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
-            onClick={() => setPreviewCardId(null)}
           >
             <div
               onClick={(e) => e.stopPropagation()}
@@ -2006,7 +2005,6 @@ export default function FlashcardsPage() {
       {editingCardId && (
         <div
           className="fixed inset-0 z-[60] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setEditingCardId(null)}
         >
           <form
             onClick={(e) => e.stopPropagation()}
