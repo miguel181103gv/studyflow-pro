@@ -17,11 +17,28 @@ export type CloudSyncScope =
 
 export function dispatchCloudSync(scope: CloudSyncScope) {
   if (typeof window === 'undefined') return;
-  window.dispatchEvent(new CustomEvent(CLOUD_SYNC_EVENT, { detail: { scope } }));
+  window.dispatchEvent(new CustomEvent(CLOUD_SYNC_EVENT, { detail: { scope, key: scope } }));
 }
 
 const syncRowCache = new Map<string, string>();
 const debounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const pendingFns = new Map<string, () => Promise<void>>();
+
+if (typeof window !== 'undefined') {
+  const flushAllPending = () => {
+    debounceTimers.forEach((timer, key) => {
+      clearTimeout(timer);
+      debounceTimers.delete(key);
+      const fn = pendingFns.get(key);
+      pendingFns.delete(key);
+      if (fn) void fn();
+    });
+  };
+  window.addEventListener('pagehide', flushAllPending);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushAllPending();
+  });
+}
 
 function safeReadJson<T>(key: string, fallback: T): T {
   try {
@@ -109,11 +126,13 @@ async function upsertSyncRow(
   }
 }
 
-function schedulePush(key: string, fn: () => Promise<void>, delayMs = 600) {
+function schedulePush(key: string, fn: () => Promise<void>, delayMs = 450) {
   const prev = debounceTimers.get(key);
   if (prev) clearTimeout(prev);
+  pendingFns.set(key, fn);
   const t = setTimeout(() => {
     debounceTimers.delete(key);
+    pendingFns.delete(key);
     void fn();
   }, delayMs);
   debounceTimers.set(key, t);
@@ -122,10 +141,43 @@ function schedulePush(key: string, fn: () => Promise<void>, delayMs = 600) {
 // ---------------------------------------------------------------------------
 // 1. TEXTOS / ANOTAÇÕES DOS TÓPICOS + DIFICULDADE
 // ---------------------------------------------------------------------------
-export function pushTopicNotesToCloud(userId: string, profileId: string) {
+interface SyncTopicNoteItem {
+  id?: string;
+  title?: string;
+  rawText?: string;
+  formatted?: unknown;
+}
+
+interface SyncTopicNoteRecord {
+  rawText?: string;
+  formatted?: unknown;
+  items?: SyncTopicNoteItem[];
+  updatedAt?: string;
+}
+
+function getRecordContentSize(rec?: SyncTopicNoteRecord): number {
+  if (!rec) return 0;
+  try {
+    return JSON.stringify({
+      rawText: rec.rawText || '',
+      formatted: rec.formatted || null,
+      items: rec.items || [],
+    }).length;
+  } catch {
+    return 0;
+  }
+}
+
+export function pushTopicNotesToCloud(
+  userId: string,
+  profileId: string,
+  notesOverride?: Record<string, unknown>
+) {
   if (!userId || !profileId) return;
   schedulePush(`notes:${profileId}`, async () => {
-    const notes = safeReadJson<Record<string, unknown>>(`sf_topic_notes_${profileId}`, {});
+    const notes =
+      notesOverride ??
+      safeReadJson<Record<string, unknown>>(`sf_topic_notes_${profileId}`, {});
     const difficulty = safeReadJson<Record<string, unknown>>(
       `sf_topic_difficulty_${profileId}`,
       {}
@@ -143,7 +195,7 @@ export function mergeTopicNotesFromCloud(
   profileId: string,
   cloudContent: string | null | undefined
 ) {
-  const localNotes = safeReadJson<Record<string, { updatedAt?: string }>>(
+  const localNotes = safeReadJson<Record<string, SyncTopicNoteRecord>>(
     `sf_topic_notes_${profileId}`,
     {}
   );
@@ -152,7 +204,7 @@ export function mergeTopicNotesFromCloud(
     {}
   );
 
-  let cloudNotes: Record<string, { updatedAt?: string }> = {};
+  let cloudNotes: Record<string, SyncTopicNoteRecord> = {};
   let cloudDiff: Record<string, unknown> = {};
   if (cloudContent) {
     try {
@@ -166,7 +218,7 @@ export function mergeTopicNotesFromCloud(
     }
   }
 
-  const mergedNotes: Record<string, unknown> = { ...cloudNotes };
+  const mergedNotes: Record<string, SyncTopicNoteRecord> = { ...cloudNotes };
   let localHadExtra = false;
 
   for (const [topicId, loc] of Object.entries(localNotes)) {
@@ -180,6 +232,44 @@ export function mergeTopicNotesFromCloud(
       if (locTs > cldTs) {
         mergedNotes[topicId] = loc;
         localHadExtra = true;
+      } else if (locTs === 0 && cldTs === 0) {
+        // Registros antigos sem updatedAt: mescla abas de texto por ID e preserva o mais completo
+        const locItems = Array.isArray(loc.items) ? loc.items : [];
+        const cldItems = Array.isArray(cld.items) ? cld.items : [];
+        if (locItems.length > 0 || cldItems.length > 0) {
+          const itemMap = new Map<string, SyncTopicNoteItem>();
+          cldItems.forEach((it, idx) => {
+            itemMap.set(it.id || `cld-${idx}`, it);
+          });
+          let addedOrLarger = false;
+          locItems.forEach((it, idx) => {
+            const key = it.id || `loc-${idx}`;
+            const prev = itemMap.get(key);
+            if (!prev) {
+              itemMap.set(key, it);
+              addedOrLarger = true;
+            } else {
+              const prevLen = (prev.rawText || '').length + JSON.stringify(prev.formatted || '').length;
+              const curLen = (it.rawText || '').length + JSON.stringify(it.formatted || '').length;
+              if (curLen > prevLen) {
+                itemMap.set(key, it);
+                addedOrLarger = true;
+              }
+            }
+          });
+          if (addedOrLarger) {
+            mergedNotes[topicId] = {
+              ...cld,
+              ...loc,
+              items: Array.from(itemMap.values()),
+              updatedAt: new Date().toISOString(),
+            };
+            localHadExtra = true;
+          }
+        } else if (getRecordContentSize(loc) > getRecordContentSize(cld)) {
+          mergedNotes[topicId] = { ...loc, updatedAt: new Date().toISOString() };
+          localHadExtra = true;
+        }
       }
     }
   }

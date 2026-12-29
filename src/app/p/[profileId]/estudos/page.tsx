@@ -70,6 +70,7 @@ interface TopicNoteRecord {
   rawText?: string;
   formatted?: FormattedNote | null;
   items?: TopicNoteItem[];
+  updatedAt?: string;
 }
 
 function getTopicNoteItems(rec?: TopicNoteRecord): TopicNoteItem[] {
@@ -523,15 +524,19 @@ export default function ProgressoEditalPage() {
   }, [notesStorageKey]);
 
   function saveTopicNote(topicId: string, record: TopicNoteRecord) {
-    const next = { ...topicNotesMap, [topicId]: record };
+    const stamped: TopicNoteRecord = {
+      ...record,
+      updatedAt: new Date().toISOString(),
+    };
+    const next = { ...topicNotesMap, [topicId]: stamped };
     setTopicNotesMap(next);
     try {
       localStorage.setItem(notesStorageKey, JSON.stringify(next));
     } catch {
-      // ignore
+      // mesmo se localStorage estiver cheio, ainda enviamos direto para a nuvem abaixo
     }
     if (profile?.user_id && profile?.id) {
-      pushTopicNotesToCloud(profile.user_id, profile.id);
+      pushTopicNotesToCloud(profile.user_id, profile.id, next);
     }
   }
 
