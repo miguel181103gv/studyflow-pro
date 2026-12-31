@@ -223,7 +223,7 @@ export default function CicloPage() {
   const isReviewLog = (l: { method?: string | null; notes?: string | null; period?: string | null }) => {
     const m = (l.method || '').toLowerCase();
     const p = (l.period || '').toLowerCase();
-    return m.includes('revis') || p === 'revisão' || p === 'revisao' || l.notes === 'Revisão Geral';
+    return m.includes('revis') || p === 'revisão' || p === 'revisao' || (l.notes || '').startsWith('Revisão Geral');
   };
 
   // Horas de revisão NÃO contam para o Ciclo nem para as matérias individuais (contam apenas para o total geral de horas)
@@ -425,6 +425,22 @@ export default function CicloPage() {
       return;
     }
 
+    const idsToCompleteEarly = new Set<string>(revCheckedReviewIds);
+    if (revFromStopwatch && activeReviewMode?.reviewId) {
+      idsToCompleteEarly.add(activeReviewMode.reviewId);
+    }
+    const checkedTopicIds = Array.from(
+      new Set(
+        Array.from(idsToCompleteEarly)
+          .map((rid) => reviews.find((r) => r.id === rid)?.topic_id)
+          .filter((tid): tid is string => Boolean(tid))
+      )
+    );
+    const revGeneralNotes =
+      checkedTopicIds.length > 0
+        ? `Revisão Geral || topics:${checkedTopicIds.join(',')}`
+        : 'Revisão Geral';
+
     setSavingRev(true);
     try {
       if (entriesToSave.length === 0 && secs > 0) {
@@ -438,7 +454,7 @@ export default function CicloPage() {
           questions_total: 0,
           questions_correct: 0,
           stop_point: revNote.trim() || 'Revisão Geral',
-          notes: 'Revisão Geral',
+          notes: revGeneralNotes,
         });
       } else {
         const baseSec = Math.floor(secs / entriesToSave.length);
@@ -1375,6 +1391,24 @@ export default function CicloPage() {
           }
           return false;
         };
+        const parseReviewTopicsFromNotes = (notes?: string | null): string[] => {
+          if (!notes) return [];
+          const idx = notes.indexOf('topics:');
+          if (idx === -1) return [];
+          return notes
+            .slice(idx + 7)
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+        };
+
+        const toLocalISODate = (iso?: string | null): string | null => {
+          if (!iso) return null;
+          const d = new Date(iso);
+          if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+          return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        };
+
         const recentStudyLogs = studyLogs.filter((l) => !isOnlyQuestionsOrQuiz(l));
         const groupedSessions: GroupedStudySession[] = [];
         const sessionMap = new Map<string, GroupedStudySession>();
@@ -1382,7 +1416,7 @@ export default function CicloPage() {
         for (const log of recentStudyLogs) {
           const isGeneralRev =
             isReviewLog(log) &&
-            (log.notes === 'Revisão Geral' || (!log.topic_id && log.questions_total === 0));
+            ((log.notes || '').startsWith('Revisão Geral') || (!log.topic_id && log.questions_total === 0));
           const key = isGeneralRev
             ? `rev__${log.id}`
             : `${log.study_date}__${log.subject_id}__${log.period || ''}__${log.method || ''}`;
@@ -1434,6 +1468,83 @@ export default function CicloPage() {
               const sessionTopics = session.topicIds
                 .map((tid) => topics.find((tp) => tp.id === tid))
                 .filter((tp): tp is NonNullable<typeof tp> => Boolean(tp));
+
+              // Para Revisão Geral, resolve as matérias e tópicos revisados (salvos nas notas ou concluídos nas revisões da mesma data)
+              const reviewedBySubject: {
+                subjectId: string;
+                subjectName: string;
+                subjectColor: string;
+                items: { topicId: string; title: string; intervalDays?: number }[];
+              }[] = [];
+
+              if (session.isGeneralRev) {
+                const noteTopicIds = parseReviewTopicsFromNotes(log.notes);
+                const logTs = Date.parse(log.created_at);
+                const sameDayReviews = reviews.filter((r) => {
+                  if (!r.completed) return false;
+                  const localComp = toLocalISODate(r.completed_at);
+                  const utcComp = r.completed_at ? r.completed_at.slice(0, 10) : null;
+                  if (localComp === log.study_date || utcComp === log.study_date) return true;
+                  if (!r.completed_at && r.due_date === log.study_date) return true;
+                  return false;
+                });
+
+                const revCountSameDay = groupedSessions.filter(
+                  (gs) => gs.isGeneralRev && gs.primaryLog.study_date === log.study_date
+                ).length;
+
+                let matchedReviews = sameDayReviews;
+                if (revCountSameDay > 1 && !Number.isNaN(logTs)) {
+                  const nearby = sameDayReviews.filter((r) => {
+                    const rTs = r.completed_at ? Date.parse(r.completed_at) : NaN;
+                    return !Number.isNaN(rTs) && Math.abs(rTs - logTs) <= 15 * 60 * 1000;
+                  });
+                  if (nearby.length > 0) matchedReviews = nearby;
+                }
+
+                const intervalByTopic = new Map<string, number>();
+                for (const r of matchedReviews) {
+                  if (!intervalByTopic.has(r.topic_id)) {
+                    intervalByTopic.set(r.topic_id, r.interval_days);
+                  }
+                }
+
+                const combinedTopicIds = Array.from(
+                  new Set([
+                    ...noteTopicIds,
+                    ...matchedReviews.map((r) => r.topic_id),
+                    ...session.topicIds,
+                  ])
+                );
+
+                const bySub = new Map<string, { topicId: string; title: string; intervalDays?: number }[]>();
+                for (const tid of combinedTopicIds) {
+                  const tp = topics.find((t) => t.id === tid);
+                  if (!tp) continue;
+                  const arr = bySub.get(tp.subject_id) || [];
+                  arr.push({
+                    topicId: tp.id,
+                    title: tp.title,
+                    intervalDays: intervalByTopic.get(tp.id),
+                  });
+                  bySub.set(tp.subject_id, arr);
+                }
+
+                for (const [subId, items] of Array.from(bySub.entries())) {
+                  const subObj = subjects.find((sb) => sb.id === subId);
+                  reviewedBySubject.push({
+                    subjectId: subId,
+                    subjectName: subObj?.name || 'Matéria',
+                    subjectColor: subObj?.color || '#d97706',
+                    items,
+                  });
+                }
+              }
+
+              const showStopPoint =
+                Boolean(session.stopPoint) &&
+                !(session.isGeneralRev && session.stopPoint === 'Revisão Geral' && reviewedBySubject.length > 0);
+
               return (
                 <div
                   key={session.key}
@@ -1455,7 +1566,7 @@ export default function CicloPage() {
                         {formatDateBR(log.study_date)} • {log.period}
                       </span>
                     </div>
-                    {sessionTopics.length > 0 && (
+                    {!session.isGeneralRev && sessionTopics.length > 0 && (
                       <div className="flex flex-wrap items-center gap-1.5 mt-2">
                         {sessionTopics.map((tp) => {
                           const isPartial = !tp.studied && Boolean(partialTopics[tp.id]);
@@ -1476,7 +1587,35 @@ export default function CicloPage() {
                         })}
                       </div>
                     )}
-                    {session.stopPoint && (
+                    {session.isGeneralRev && reviewedBySubject.length > 0 && (
+                      <div className="space-y-1.5 mt-2">
+                        {reviewedBySubject.map((grp) => (
+                          <div key={grp.subjectId} className="flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-foreground/90 mr-0.5">
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ backgroundColor: grp.subjectColor }}
+                              />
+                              {grp.subjectName}:
+                            </span>
+                            {grp.items.map((item) => (
+                              <span
+                                key={item.topicId}
+                                className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-lg border bg-amber-500/10 border-amber-500/25 text-amber-800 dark:text-amber-300 font-medium"
+                              >
+                                {item.title}
+                                {item.intervalDays ? (
+                                  <span className="text-[10px] opacity-80 font-bold">
+                                    D+{item.intervalDays}
+                                  </span>
+                                ) : null}
+                              </span>
+                            ))}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {showStopPoint && (
                       <p className="text-xs text-teal-600 font-medium mt-1.5">
                         Parada: {session.stopPoint}
                       </p>
