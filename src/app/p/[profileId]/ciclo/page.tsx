@@ -5,6 +5,7 @@ import { useProfile } from '@/components/ProfileProvider';
 import { CLOUD_SYNC_EVENT, pushCycleResetToCloud } from '@/lib/cloudSync';
 import { useGlobal } from '@/components/GlobalProvider';
 import { addDaysISO, formatDurationHMS, formatDurationHM, formatDateBR, todayISO } from '@/lib/utils';
+import type { StudyLog } from '@/lib/types';
 import {
   Play,
   Square,
@@ -20,6 +21,7 @@ import {
   Plus,
   Minus,
   Trash2,
+  Edit3,
   X,
   BarChart3,
   Clock,
@@ -75,6 +77,7 @@ export default function CicloPage() {
     moveSubject,
     reorderSubject,
     addStudyLog,
+    updateStudyLog,
     deleteStudyLog,
     deleteSubjectsBatch,
     partialTopics,
@@ -97,6 +100,19 @@ export default function CicloPage() {
   const [modalCorrectQ, setModalCorrectQ] = useState('0');
   const [modalStopPoint, setModalStopPoint] = useState('');
   const [saving, setSaving] = useState(false);
+  const [editingLog, setEditingLog] = useState<StudyLog | null>(null);
+  const [editSubjectId, setEditSubjectId] = useState('');
+  const [editTopicId, setEditTopicId] = useState('');
+  const [editHours, setEditHours] = useState('0');
+  const [editMinutes, setEditMinutes] = useState('0');
+  const [editDate, setEditDate] = useState(todayISO());
+  const [editPeriod, setEditPeriod] = useState('Manhã');
+  const [editMethod, setEditMethod] = useState('PDF + Questões');
+  const [editTotalQ, setEditTotalQ] = useState('0');
+  const [editCorrectQ, setEditCorrectQ] = useState('0');
+  const [editStopPoint, setEditStopPoint] = useState('');
+  const [editTopicStatus, setEditTopicStatus] = useState<'keep' | 'complete' | 'partial' | 'unmark'>('keep');
+  const [savingEdit, setSavingEdit] = useState(false);
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const [showStopChoiceModal, setShowStopChoiceModal] = useState(false);
@@ -612,6 +628,93 @@ export default function CicloPage() {
     } else {
       notify('Sessão salva e sincronizada com a Agenda!', 'success');
     }
+  }
+
+  function openEditLogModal(log: StudyLog) {
+    setEditingLog(log);
+    setEditSubjectId(log.subject_id);
+    setEditTopicId(log.topic_id || '');
+    const totalMins = Math.max(0, Math.round((log.duration_seconds || 0) / 60));
+    setEditHours(String(Math.floor(totalMins / 60)));
+    setEditMinutes(String(totalMins % 60));
+    setEditDate(log.study_date || todayISO());
+    setEditPeriod(log.period || 'Manhã');
+    setEditMethod(log.method || 'PDF + Questões');
+    setEditTotalQ(String(log.questions_total || 0));
+    setEditCorrectQ(String(log.questions_correct || 0));
+    setEditStopPoint(log.stop_point || '');
+    if (log.topic_id) {
+      const tp = topics.find((t) => t.id === log.topic_id);
+      if (tp?.studied) {
+        setEditTopicStatus('complete');
+      } else if (partialTopics[log.topic_id]) {
+        setEditTopicStatus('partial');
+      } else {
+        setEditTopicStatus('keep');
+      }
+    } else {
+      setEditTopicStatus('keep');
+    }
+  }
+
+  async function handleSaveEditedLog(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingLog) return;
+    if (!editSubjectId) {
+      notify('Selecione uma matéria.', 'error');
+      return;
+    }
+    const secs = (Number(editHours) || 0) * 3600 + (Number(editMinutes) || 0) * 60;
+    if (secs <= 0) {
+      notify('Informe um tempo maior que zero.', 'error');
+      return;
+    }
+    const totalQ = Math.max(0, Number(editTotalQ) || 0);
+    const correctQ = Math.min(totalQ, Math.max(0, Number(editCorrectQ) || 0));
+
+    setSavingEdit(true);
+    const ok = await updateStudyLog(editingLog.id, {
+      subject_id: editSubjectId,
+      topic_id: editTopicId || null,
+      duration_seconds: secs,
+      study_date: editDate || todayISO(),
+      period: editPeriod || 'Manhã',
+      method: editMethod || 'PDF + Questões',
+      questions_total: totalQ,
+      questions_correct: correctQ,
+      stop_point: editStopPoint.slice(0, 500),
+    });
+
+    if (!ok) {
+      setSavingEdit(false);
+      return;
+    }
+
+    if (editTopicId && editTopicStatus !== 'keep') {
+      const tp = topics.find((t) => t.id === editTopicId);
+      if (tp) {
+        if (editTopicStatus === 'complete') {
+          clearTopicPartial(tp.id);
+          if (!tp.studied) {
+            await toggleTopicStudied(tp);
+          }
+        } else if (editTopicStatus === 'partial') {
+          if (tp.studied) {
+            await toggleTopicStudied(tp);
+          }
+          setTopicPartial(tp.id, editStopPoint.trim() || 'Em andamento');
+        } else if (editTopicStatus === 'unmark') {
+          clearTopicPartial(tp.id);
+          if (tp.studied) {
+            await toggleTopicStudied(tp);
+          }
+        }
+      }
+    }
+
+    setSavingEdit(false);
+    setEditingLog(null);
+    notify('Estudo atualizado! Ciclo, Edital e Estatísticas sincronizados.', 'success');
   }
 
   const subjectTopics = topics.filter((t) => t.subject_id === modalSubjectId);
@@ -1259,12 +1362,26 @@ export default function CicloPage() {
                         </p>
                       )}
                     </div>
-                    <button
-                      onClick={() => deleteStudyLog(log.id)}
-                      className="p-2 rounded-xl hover:bg-rose-500/15 text-muted-theme hover:text-rose-500"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => openEditLogModal(log)}
+                        title="Editar estudo"
+                        aria-label="Editar estudo"
+                        className="p-2 rounded-xl hover:bg-teal-500/15 text-muted-theme hover:text-teal-600 dark:hover:text-teal-400 transition"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteStudyLog(log.id)}
+                        title="Excluir estudo"
+                        aria-label="Excluir estudo"
+                        className="p-2 rounded-xl hover:bg-rose-500/15 text-muted-theme hover:text-rose-500 transition"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
@@ -2038,6 +2155,277 @@ export default function CicloPage() {
           </form>
         </div>
       )}
+      {editingLog && (() => {
+        const editSubjectTopics = topics.filter((t) => t.subject_id === editSubjectId);
+        const standardPeriods = ['Manhã', 'Tarde', 'Noite', 'Madrugada'];
+        const periodOptions = standardPeriods.includes(editPeriod)
+          ? standardPeriods
+          : [editPeriod, ...standardPeriods];
+        const standardMethods = ['PDF + Questões', 'Videoaula', 'Lei Seca', 'Questões', 'Revisão / Grifos'];
+        const methodOptions = standardMethods.includes(editMethod)
+          ? standardMethods
+          : [editMethod, ...standardMethods];
+
+        return (
+          <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
+            <form
+              onSubmit={handleSaveEditedLog}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white dark:bg-[#0f172a] border border-theme w-full max-w-lg rounded-3xl p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto animate-pop-in"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-lg font-bold">Editar Estudo Registrado</h2>
+                  <p className="text-xs text-muted-theme">
+                    As alterações refletem no Ciclo, Edital e Estatísticas.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Fechar"
+                  onClick={() => setEditingLog(null)}
+                  className="p-2 rounded-xl subtle-surface hover:opacity-80 shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-muted-theme mb-1">Matéria</label>
+                  <select
+                    value={editSubjectId}
+                    onChange={(e) => {
+                      setEditSubjectId(e.target.value);
+                      setEditTopicId('');
+                      setEditTopicStatus('keep');
+                    }}
+                    className="w-full rounded-2xl subtle-surface border border-theme px-3 py-2.5 text-sm font-medium"
+                  >
+                    {subjects.map((sub) => (
+                      <option key={sub.id} value={sub.id}>
+                        {sub.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-muted-theme mb-1">
+                    Tópico do Edital (opcional)
+                  </label>
+                  <select
+                    value={editTopicId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setEditTopicId(nextId);
+                      if (!nextId) {
+                        setEditTopicStatus('keep');
+                      } else {
+                        const tp = topics.find((t) => t.id === nextId);
+                        if (tp?.studied) setEditTopicStatus('complete');
+                        else if (partialTopics[nextId]) setEditTopicStatus('partial');
+                        else setEditTopicStatus('keep');
+                      }
+                    }}
+                    className="w-full rounded-2xl subtle-surface border border-theme px-3 py-2.5 text-sm"
+                  >
+                    <option value="">— Estudo geral da matéria (sem tópico específico) —</option>
+                    {editSubjectTopics.map((tp) => {
+                      const badge = tp.studied ? ' ✓' : partialTopics[tp.id] ? ' ◐' : '';
+                      return (
+                        <option key={tp.id} value={tp.id}>
+                          {tp.title}
+                          {badge}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                {editTopicId && (
+                  <div className="rounded-2xl subtle-surface border border-theme p-3 space-y-2">
+                    <p className="text-[11px] font-bold text-muted-theme">
+                      Status deste tópico no Edital Verticalizado:
+                    </p>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setEditTopicStatus('complete')}
+                        className={`px-2 py-1.5 rounded-lg border transition ${
+                          editTopicStatus === 'complete'
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'card-surface border-theme text-emerald-700 dark:text-emerald-300'
+                        }`}
+                      >
+                        ✓ Completo
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditTopicStatus('partial')}
+                        className={`px-2 py-1.5 rounded-lg border transition ${
+                          editTopicStatus === 'partial'
+                            ? 'bg-amber-500 text-white border-amber-500'
+                            : 'card-surface border-theme text-amber-700 dark:text-amber-300'
+                        }`}
+                      >
+                        ◐ Parcial
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditTopicStatus('unmark')}
+                        className={`px-2 py-1.5 rounded-lg border transition ${
+                          editTopicStatus === 'unmark'
+                            ? 'bg-rose-600 text-white border-rose-600'
+                            : 'card-surface border-theme text-rose-600 dark:text-rose-300'
+                        }`}
+                      >
+                        Não estudado
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditTopicStatus('keep')}
+                        className={`px-2 py-1.5 rounded-lg border transition ${
+                          editTopicStatus === 'keep'
+                            ? 'bg-slate-700 text-white border-slate-700'
+                            : 'card-surface border-theme text-muted-theme'
+                        }`}
+                      >
+                        Não alterar
+                      </button>
+                    </div>
+                    {editTopicStatus === 'partial' && (
+                      <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                        O tópico ficará como <strong>Parcial (◐)</strong> no Edital usando o texto de <strong>Ponto de Parada</strong> abaixo.
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-xs text-muted-theme mb-1">Horas</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={editHours}
+                      onChange={(e) => setEditHours(e.target.value)}
+                      className="w-full rounded-2xl subtle-surface border border-theme px-3 py-2.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-muted-theme mb-1">Minutos</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={59}
+                      value={editMinutes}
+                      onChange={(e) => setEditMinutes(e.target.value)}
+                      className="w-full rounded-2xl subtle-surface border border-theme px-3 py-2.5 text-sm"
+                    />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="block text-xs text-muted-theme mb-1">Data</label>
+                    <input
+                      type="date"
+                      value={editDate}
+                      onChange={(e) => setEditDate(e.target.value)}
+                      className="w-full rounded-2xl subtle-surface border border-theme px-3 py-2.5 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-muted-theme mb-1">Período</label>
+                    <select
+                      value={editPeriod}
+                      onChange={(e) => setEditPeriod(e.target.value)}
+                      className="w-full rounded-2xl subtle-surface border border-theme px-3 py-2.5 text-sm"
+                    >
+                      {periodOptions.map((p) => (
+                        <option key={p} value={p}>
+                          {p}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-muted-theme mb-1">Método de Estudo</label>
+                    <select
+                      value={editMethod}
+                      onChange={(e) => setEditMethod(e.target.value)}
+                      className="w-full rounded-2xl subtle-surface border border-theme px-3 py-2.5 text-sm"
+                    >
+                      {methodOptions.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-muted-theme mb-1">Total de Exercícios</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={editTotalQ}
+                      onChange={(e) => setEditTotalQ(e.target.value)}
+                      className="w-full rounded-2xl subtle-surface border border-theme px-3 py-2.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-muted-theme mb-1">Número de Acertos</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={editCorrectQ}
+                      onChange={(e) => setEditCorrectQ(e.target.value)}
+                      className="w-full rounded-2xl subtle-surface border border-theme px-3 py-2.5 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-muted-theme mb-1">
+                    Ponto de Parada ({editStopPoint.length}/500)
+                  </label>
+                  <textarea
+                    rows={2}
+                    maxLength={500}
+                    value={editStopPoint}
+                    onChange={(e) => setEditStopPoint(e.target.value)}
+                    placeholder="Ex: PDF aula 03 pág. 42, art. 5º CF..."
+                    className="w-full rounded-2xl subtle-surface border border-theme px-3 py-2 text-sm resize-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-theme">
+                <button
+                  type="button"
+                  onClick={() => setEditingLog(null)}
+                  className="px-4 py-2.5 rounded-2xl subtle-surface text-xs font-bold"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  className="px-5 py-2.5 rounded-2xl bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm"
+                >
+                  {savingEdit ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                  Salvar Alterações
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
+
       {showStopChoiceModal && stopwatch.subjectId && (
         <div
           className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4"

@@ -116,6 +116,10 @@ interface ProfileContextValue {
   addStudyLog: (
     payload: Omit<StudyLog, 'id' | 'user_id' | 'profile_id' | 'created_at'>
   ) => Promise<void>;
+  updateStudyLog: (
+    id: string,
+    patch: Partial<Omit<StudyLog, 'id' | 'user_id' | 'profile_id' | 'created_at'>>
+  ) => Promise<boolean>;
   deleteStudyLog: (id: string) => Promise<void>;
   adjustQuestionStatOnDelete: (subjectId: string, topicId: string | null, wasCorrect: boolean) => Promise<void>;
 
@@ -1305,6 +1309,31 @@ export function ProfileProvider({
     });
   };
 
+  const updateStudyLog = async (
+    id: string,
+    patch: Partial<Omit<StudyLog, 'id' | 'user_id' | 'profile_id' | 'created_at'>>
+  ): Promise<boolean> => {
+    let ok = false;
+    await withSync(async () => {
+      const supabase = createClient();
+      const { data, error } = await supabase
+        .from('study_logs')
+        .update(patch)
+        .eq('id', id)
+        .select('*')
+        .single();
+      if (error) {
+        notify(`Erro ao atualizar estudo na nuvem: ${error.message}`, 'error');
+        return;
+      }
+      if (data) {
+        setStudyLogs((prev) => prev.map((l) => (l.id === id ? (data as StudyLog) : l)));
+        ok = true;
+      }
+    });
+    return ok;
+  };
+
   const deleteStudyLog = async (id: string) => {
     setStudyLogs((prev) => prev.filter((l) => l.id !== id));
     await withSync(async () => {
@@ -1999,6 +2028,7 @@ export function ProfileProvider({
         updateHighlight,
         deleteHighlight,
         addStudyLog,
+        updateStudyLog,
         deleteStudyLog,
         adjustQuestionStatOnDelete,
         completeReview,
