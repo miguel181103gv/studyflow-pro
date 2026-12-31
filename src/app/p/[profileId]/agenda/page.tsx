@@ -245,6 +245,7 @@ export default function AgendaPage() {
   const router = useRouter();
   const { profile, subjects, topics, reviews, studyLogs, partialTopics, setTopicPartial, clearTopicPartial, startStopwatch, setSubjectOrder } = useProfile();
   const [draggedAgendaBlock, setDraggedAgendaBlock] = useState<{ id: string; date: string } | null>(null);
+  const [dragOverDayIso, setDragOverDayIso] = useState<string | null>(null);
   const { notify } = useGlobal();
 
   const studyMode = getStudyMode(profile);
@@ -2628,23 +2629,33 @@ export default function AgendaPage() {
                       <div
                         key={iso}
                         onDragOver={(e) => {
-                          if (draggedAgendaBlock && draggedAgendaBlock.date !== iso) {
+                          if (draggedAgendaBlock) {
                             e.preventDefault();
+                            e.dataTransfer.dropEffect = 'move';
+                            if (dragOverDayIso !== iso) setDragOverDayIso(iso);
+                          }
+                        }}
+                        onDragLeave={(e) => {
+                          if (!e.currentTarget.contains(e.relatedTarget as Node | null) && dragOverDayIso === iso) {
+                            setDragOverDayIso(null);
                           }
                         }}
                         onDrop={(e) => {
-                          if (draggedAgendaBlock && draggedAgendaBlock.date !== iso) {
-                            e.preventDefault();
-                            const blk = scheduledBlocks.find((x) => x.id === draggedAgendaBlock.id);
-                            if (blk) moveBlockToDate(blk, iso, true);
-                            setDraggedAgendaBlock(null);
+                          e.preventDefault();
+                          const dragId = draggedAgendaBlock?.id || e.dataTransfer.getData('text/plain');
+                          const dragDate = draggedAgendaBlock?.date;
+                          if (dragId && dragDate !== iso) {
+                            const blk = scheduledBlocks.find((x) => x.id === dragId);
+                            if (blk && blk.date !== iso) moveBlockToDate(blk, iso, true);
                           }
+                          setDraggedAgendaBlock(null);
+                          setDragOverDayIso(null);
                         }}
                         className={`card-surface rounded-2xl p-3 space-y-2 min-h-[150px] transition ${
-                          isToday ? 'ring-2 ring-teal-500/60' : ''
-                        } ${
-                          draggedAgendaBlock && draggedAgendaBlock.date !== iso
-                            ? 'hover:ring-2 hover:ring-indigo-400/70'
+                          dragOverDayIso === iso && draggedAgendaBlock && draggedAgendaBlock.date !== iso
+                            ? 'ring-2 ring-teal-500 bg-teal-500/[0.04]'
+                            : isToday
+                            ? 'ring-2 ring-teal-500/60'
                             : ''
                         }`}
                       >
@@ -2675,7 +2686,7 @@ export default function AgendaPage() {
                             {dayBlocks.map((b, bIdx) => (
                               <div
                                 key={b.id}
-                                draggable={dayBlocks.length > 1}
+                                draggable
                                 onDragStart={(e) => {
                                   e.dataTransfer.effectAllowed = 'move';
                                   try {
@@ -2686,22 +2697,34 @@ export default function AgendaPage() {
                                   setDraggedAgendaBlock({ id: b.id, date: iso });
                                 }}
                                 onDragOver={(e) => {
-                                  if (draggedAgendaBlock && draggedAgendaBlock.date === iso) {
+                                  if (draggedAgendaBlock) {
                                     e.preventDefault();
+                                    e.dataTransfer.dropEffect = 'move';
+                                    if (dragOverDayIso !== iso) setDragOverDayIso(iso);
                                   }
                                 }}
                                 onDrop={(e) => {
                                   e.preventDefault();
-                                  if (draggedAgendaBlock && draggedAgendaBlock.date === iso) {
-                                    reorderDayBlock(iso, draggedAgendaBlock.id, b.id);
+                                  e.stopPropagation();
+                                  const dragId = draggedAgendaBlock?.id || e.dataTransfer.getData('text/plain');
+                                  const dragDate = draggedAgendaBlock?.date;
+                                  if (dragId) {
+                                    if (dragDate === iso) {
+                                      reorderDayBlock(iso, dragId, b.id);
+                                    } else {
+                                      const blk = scheduledBlocks.find((x) => x.id === dragId);
+                                      if (blk && blk.date !== iso) moveBlockToDate(blk, iso, true);
+                                    }
                                   }
                                   setDraggedAgendaBlock(null);
+                                  setDragOverDayIso(null);
                                 }}
-                                onDragEnd={() => setDraggedAgendaBlock(null)}
-                                className={`rounded-xl p-2.5 text-xs border-l-4 subtle-surface space-y-1.5 transition ${
+                                onDragEnd={() => {
+                                  setDraggedAgendaBlock(null);
+                                  setDragOverDayIso(null);
+                                }}
+                                className={`rounded-xl p-2.5 text-xs border-l-4 subtle-surface space-y-1.5 transition cursor-grab active:cursor-grabbing ${
                                   b.done ? 'opacity-55' : ''
-                                } ${
-                                  dayBlocks.length > 1 ? 'cursor-grab active:cursor-grabbing' : ''
                                 } ${
                                   draggedAgendaBlock?.id === b.id ? 'opacity-40 ring-1 ring-teal-500' : ''
                                 }`}
@@ -2947,8 +2970,34 @@ export default function AgendaPage() {
                         <div
                           key={iso}
                           onClick={() => dayBlocks.length > 0 && setInspectDayIso(iso)}
+                          onDragOver={(e) => {
+                            if (draggedAgendaBlock) {
+                              e.preventDefault();
+                              e.dataTransfer.dropEffect = 'move';
+                              if (dragOverDayIso !== iso) setDragOverDayIso(iso);
+                            }
+                          }}
+                          onDragLeave={(e) => {
+                            if (!e.currentTarget.contains(e.relatedTarget as Node | null) && dragOverDayIso === iso) {
+                              setDragOverDayIso(null);
+                            }
+                          }}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            const dragId = draggedAgendaBlock?.id || e.dataTransfer.getData('text/plain');
+                            if (dragId) {
+                              const blk = scheduledBlocks.find((x) => x.id === dragId);
+                              if (blk && blk.date !== iso) moveBlockToDate(blk, iso, true);
+                            }
+                            setDraggedAgendaBlock(null);
+                            setDragOverDayIso(null);
+                          }}
                           className={`rounded-xl p-2.5 min-h-[112px] subtle-surface border transition ${
-                            isToday ? 'border-teal-600 ring-1 ring-teal-500/30' : 'border-theme/50'
+                            dragOverDayIso === iso && draggedAgendaBlock && draggedAgendaBlock.date !== iso
+                              ? 'border-teal-500 ring-2 ring-teal-500/60 bg-teal-500/[0.06]'
+                              : isToday
+                              ? 'border-teal-600 ring-1 ring-teal-500/30'
+                              : 'border-theme/50'
                           } ${dayBlocks.length > 0 ? 'cursor-pointer hover:border-teal-500/60' : ''}`}
                         >
                           <p
@@ -2963,12 +3012,27 @@ export default function AgendaPage() {
                               <button
                                 key={b.id}
                                 type="button"
+                                draggable
+                                onDragStart={(e) => {
+                                  e.stopPropagation();
+                                  e.dataTransfer.effectAllowed = 'move';
+                                  try {
+                                    e.dataTransfer.setData('text/plain', b.id);
+                                  } catch {
+                                    // ignore
+                                  }
+                                  setDraggedAgendaBlock({ id: b.id, date: iso });
+                                }}
+                                onDragEnd={() => {
+                                  setDraggedAgendaBlock(null);
+                                  setDragOverDayIso(null);
+                                }}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   setInspectDayIso(iso);
                                 }}
-                                title={`${b.name} — clique para ver tópicos e detalhes`}
-                                className="w-full text-left text-[11px] font-semibold truncate px-2 py-1 rounded-lg text-white hover:opacity-90 transition block"
+                                title={`${b.name} — arraste para outro dia ou clique para ver detalhes`}
+                                className="w-full text-left text-[11px] font-semibold truncate px-2 py-1 rounded-lg text-white hover:opacity-90 transition block cursor-grab active:cursor-grabbing"
                                 style={{ backgroundColor: b.color, opacity: b.done ? 0.5 : 1 }}
                               >
                                 {b.done ? '✓ ' : ''}{b.name}
