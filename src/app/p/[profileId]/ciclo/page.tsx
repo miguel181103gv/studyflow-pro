@@ -31,6 +31,18 @@ import {
 } from 'lucide-react';
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip } from 'recharts';
 
+interface GroupedStudySession {
+  key: string;
+  logs: StudyLog[];
+  primaryLog: StudyLog;
+  isGeneralRev: boolean;
+  totalDurationSeconds: number;
+  totalQuestions: number;
+  totalCorrect: number;
+  topicIds: string[];
+  stopPoint: string;
+}
+
 interface CustomTooltipProps {
   active?: boolean;
   payload?: { name: string; value: number; payload: { color: string; pct: number } }[];
@@ -100,9 +112,12 @@ export default function CicloPage() {
   const [modalCorrectQ, setModalCorrectQ] = useState('0');
   const [modalStopPoint, setModalStopPoint] = useState('');
   const [saving, setSaving] = useState(false);
-  const [editingLog, setEditingLog] = useState<StudyLog | null>(null);
+  const [editingSession, setEditingSession] = useState<GroupedStudySession | null>(null);
   const [editSubjectId, setEditSubjectId] = useState('');
-  const [editTopicId, setEditTopicId] = useState('');
+  const [editSelectedTopicIds, setEditSelectedTopicIds] = useState<string[]>([]);
+  const [editTopicStatuses, setEditTopicStatuses] = useState<Record<string, 'complete' | 'partial' | 'unmark'>>({});
+  const [editShowTopicPicker, setEditShowTopicPicker] = useState(false);
+  const [editTopicSearch, setEditTopicSearch] = useState('');
   const [editHours, setEditHours] = useState('0');
   const [editMinutes, setEditMinutes] = useState('0');
   const [editDate, setEditDate] = useState(todayISO());
@@ -111,7 +126,6 @@ export default function CicloPage() {
   const [editTotalQ, setEditTotalQ] = useState('0');
   const [editCorrectQ, setEditCorrectQ] = useState('0');
   const [editStopPoint, setEditStopPoint] = useState('');
-  const [editTopicStatus, setEditTopicStatus] = useState<'keep' | 'complete' | 'partial' | 'unmark'>('keep');
   const [savingEdit, setSavingEdit] = useState(false);
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
@@ -630,90 +644,145 @@ export default function CicloPage() {
     }
   }
 
-  function openEditLogModal(log: StudyLog) {
-    setEditingLog(log);
-    setEditSubjectId(log.subject_id);
-    setEditTopicId(log.topic_id || '');
-    const totalMins = Math.max(0, Math.round((log.duration_seconds || 0) / 60));
+  function getCurrentTopicStatus(topicId: string): 'complete' | 'partial' | 'unmark' {
+    const tp = topics.find((t) => t.id === topicId);
+    if (tp?.studied) return 'complete';
+    if (partialTopics[topicId]) return 'partial';
+    return 'unmark';
+  }
+
+  function openEditSessionModal(session: GroupedStudySession) {
+    setEditingSession(session);
+    setEditSubjectId(session.primaryLog.subject_id);
+    setEditSelectedTopicIds(session.topicIds);
+    const statusMap: Record<string, 'complete' | 'partial' | 'unmark'> = {};
+    for (const tid of session.topicIds) {
+      statusMap[tid] = getCurrentTopicStatus(tid);
+    }
+    setEditTopicStatuses(statusMap);
+    setEditShowTopicPicker(false);
+    setEditTopicSearch('');
+    const totalMins = Math.max(0, Math.round((session.totalDurationSeconds || 0) / 60));
     setEditHours(String(Math.floor(totalMins / 60)));
     setEditMinutes(String(totalMins % 60));
-    setEditDate(log.study_date || todayISO());
-    setEditPeriod(log.period || 'Manhã');
-    setEditMethod(log.method || 'PDF + Questões');
-    setEditTotalQ(String(log.questions_total || 0));
-    setEditCorrectQ(String(log.questions_correct || 0));
-    setEditStopPoint(log.stop_point || '');
-    if (log.topic_id) {
-      const tp = topics.find((t) => t.id === log.topic_id);
-      if (tp?.studied) {
-        setEditTopicStatus('complete');
-      } else if (partialTopics[log.topic_id]) {
-        setEditTopicStatus('partial');
-      } else {
-        setEditTopicStatus('keep');
-      }
-    } else {
-      setEditTopicStatus('keep');
+    setEditDate(session.primaryLog.study_date || todayISO());
+    setEditPeriod(session.primaryLog.period || 'Manhã');
+    setEditMethod(session.primaryLog.method || 'PDF + Questões');
+    setEditTotalQ(String(session.totalQuestions || 0));
+    setEditCorrectQ(String(session.totalCorrect || 0));
+    setEditStopPoint(session.stopPoint || '');
+  }
+
+  async function handleDeleteSession(session: GroupedStudySession) {
+    for (const l of session.logs) {
+      await deleteStudyLog(l.id);
     }
   }
 
-  async function handleSaveEditedLog(e: React.FormEvent) {
+  async function handleSaveEditedSession(e: React.FormEvent) {
     e.preventDefault();
-    if (!editingLog) return;
+    if (!editingSession) return;
     if (!editSubjectId) {
       notify('Selecione uma matéria.', 'error');
       return;
     }
     const secs = (Number(editHours) || 0) * 3600 + (Number(editMinutes) || 0) * 60;
     if (secs <= 0) {
-      notify('Informe um tempo maior que zero.', 'error');
+      notify('Informe um tempo maior que zero para o estudo da matéria.', 'error');
       return;
     }
     const totalQ = Math.max(0, Number(editTotalQ) || 0);
     const correctQ = Math.min(totalQ, Math.max(0, Number(editCorrectQ) || 0));
+    const cleanDate = editDate || todayISO();
+    const cleanPeriod = editPeriod || 'Manhã';
+    const cleanMethod = editMethod || 'PDF + Questões';
+    const cleanStop = editStopPoint.slice(0, 500);
+    const targetTopics = Array.from(new Set(editSelectedTopicIds));
+    const existingLogs = editingSession.logs;
 
     setSavingEdit(true);
-    const ok = await updateStudyLog(editingLog.id, {
-      subject_id: editSubjectId,
-      topic_id: editTopicId || null,
-      duration_seconds: secs,
-      study_date: editDate || todayISO(),
-      period: editPeriod || 'Manhã',
-      method: editMethod || 'PDF + Questões',
-      questions_total: totalQ,
-      questions_correct: correctQ,
-      stop_point: editStopPoint.slice(0, 500),
-    });
 
-    if (!ok) {
-      setSavingEdit(false);
-      return;
+    if (targetTopics.length === 0) {
+      const ok = await updateStudyLog(existingLogs[0].id, {
+        subject_id: editSubjectId,
+        topic_id: null,
+        duration_seconds: secs,
+        study_date: cleanDate,
+        period: cleanPeriod,
+        method: cleanMethod,
+        questions_total: totalQ,
+        questions_correct: correctQ,
+        stop_point: cleanStop,
+      });
+      if (!ok) {
+        setSavingEdit(false);
+        return;
+      }
+      for (let i = 1; i < existingLogs.length; i++) {
+        await deleteStudyLog(existingLogs[i].id);
+      }
+    } else {
+      const count = targetTopics.length;
+      const baseSec = Math.floor(secs / count);
+      const remSec = secs % count;
+      const baseQ = Math.floor(totalQ / count);
+      const remQ = totalQ % count;
+      const baseCor = Math.floor(correctQ / count);
+      const remCor = correctQ % count;
+
+      for (let i = 0; i < count; i++) {
+        const rowPayload = {
+          subject_id: editSubjectId,
+          topic_id: targetTopics[i],
+          duration_seconds: baseSec + (i === 0 ? remSec : 0),
+          study_date: cleanDate,
+          period: cleanPeriod,
+          method: cleanMethod,
+          questions_total: baseQ + (i === 0 ? remQ : 0),
+          questions_correct: baseCor + (i === 0 ? remCor : 0),
+          stop_point: cleanStop,
+        };
+        if (i < existingLogs.length) {
+          const ok = await updateStudyLog(existingLogs[i].id, rowPayload);
+          if (!ok) {
+            setSavingEdit(false);
+            return;
+          }
+        } else {
+          await addStudyLog({ ...rowPayload, notes: '' }, true);
+        }
+      }
+      for (let i = count; i < existingLogs.length; i++) {
+        await deleteStudyLog(existingLogs[i].id);
+      }
     }
 
-    if (editTopicId && editTopicStatus !== 'keep') {
-      const tp = topics.find((t) => t.id === editTopicId);
-      if (tp) {
-        if (editTopicStatus === 'complete') {
-          clearTopicPartial(tp.id);
-          if (!tp.studied) {
-            await toggleTopicStudied(tp);
-          }
-        } else if (editTopicStatus === 'partial') {
-          if (tp.studied) {
-            await toggleTopicStudied(tp);
-          }
-          setTopicPartial(tp.id, editStopPoint.trim() || 'Em andamento');
-        } else if (editTopicStatus === 'unmark') {
-          clearTopicPartial(tp.id);
-          if (tp.studied) {
-            await toggleTopicStudied(tp);
-          }
+    // Atualiza o status (Completo / Parcial / Não estudado) de cada tópico no Edital
+    for (const tid of targetTopics) {
+      const desired = editTopicStatuses[tid];
+      if (!desired) continue;
+      const tp = topics.find((t) => t.id === tid);
+      if (!tp) continue;
+      if (desired === 'complete') {
+        clearTopicPartial(tp.id);
+        if (!tp.studied) {
+          await toggleTopicStudied(tp);
+        }
+      } else if (desired === 'partial') {
+        if (tp.studied) {
+          await toggleTopicStudied(tp);
+        }
+        setTopicPartial(tp.id, cleanStop.trim() || partialTopics[tp.id]?.stopPoint || 'Em andamento');
+      } else if (desired === 'unmark') {
+        clearTopicPartial(tp.id);
+        if (tp.studied) {
+          await toggleTopicStudied(tp);
         }
       }
     }
 
     setSavingEdit(false);
-    setEditingLog(null);
+    setEditingSession(null);
     notify('Estudo atualizado! Ciclo, Edital e Estatísticas sincronizados.', 'success');
   }
 
@@ -1307,6 +1376,46 @@ export default function CicloPage() {
           return false;
         };
         const recentStudyLogs = studyLogs.filter((l) => !isOnlyQuestionsOrQuiz(l));
+        const groupedSessions: GroupedStudySession[] = [];
+        const sessionMap = new Map<string, GroupedStudySession>();
+
+        for (const log of recentStudyLogs) {
+          const isGeneralRev =
+            isReviewLog(log) &&
+            (log.notes === 'Revisão Geral' || (!log.topic_id && log.questions_total === 0));
+          const key = isGeneralRev
+            ? `rev__${log.id}`
+            : `${log.study_date}__${log.subject_id}__${log.period || ''}__${log.method || ''}`;
+
+          let session = sessionMap.get(key);
+          if (!session) {
+            session = {
+              key,
+              logs: [log],
+              primaryLog: log,
+              isGeneralRev,
+              totalDurationSeconds: log.duration_seconds || 0,
+              totalQuestions: log.questions_total || 0,
+              totalCorrect: log.questions_correct || 0,
+              topicIds: log.topic_id ? [log.topic_id] : [],
+              stopPoint: log.stop_point || '',
+            };
+            sessionMap.set(key, session);
+            groupedSessions.push(session);
+          } else {
+            session.logs.push(log);
+            session.totalDurationSeconds += log.duration_seconds || 0;
+            session.totalQuestions += log.questions_total || 0;
+            session.totalCorrect += log.questions_correct || 0;
+            if (log.topic_id && !session.topicIds.includes(log.topic_id)) {
+              session.topicIds.push(log.topic_id);
+            }
+            if (!session.stopPoint && log.stop_point) {
+              session.stopPoint = log.stop_point;
+            }
+          }
+        }
+
         return (
       <div className="card-surface rounded-3xl p-6">
         <div className="flex items-center justify-between gap-2 mb-4">
@@ -1315,29 +1424,29 @@ export default function CicloPage() {
             Estudos e revisões
           </span>
         </div>
-        {recentStudyLogs.length === 0 ? (
+        {groupedSessions.length === 0 ? (
           <p className="text-sm text-muted-theme">Nenhum estudo ou revisão registrado ainda.</p>
         ) : (
           <div className="space-y-2.5">
-            {recentStudyLogs.slice(0, 15).map((log) => {
+            {groupedSessions.slice(0, 15).map((session) => {
+              const log = session.primaryLog;
               const s = subjects.find((sb) => sb.id === log.subject_id);
-              const t = topics.find((tp) => tp.id === log.topic_id);
-              const isGeneralRev =
-                isReviewLog(log) &&
-                (log.notes === 'Revisão Geral' || (!log.topic_id && log.questions_total === 0));
+              const sessionTopics = session.topicIds
+                .map((tid) => topics.find((tp) => tp.id === tid))
+                .filter((tp): tp is NonNullable<typeof tp> => Boolean(tp));
               return (
                 <div
-                  key={log.id}
+                  key={session.key}
                   className="subtle-surface rounded-2xl p-4 flex items-center justify-between gap-3"
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span
                         className={`font-bold text-sm ${
-                          isGeneralRev ? 'text-amber-600 dark:text-amber-400' : ''
+                          session.isGeneralRev ? 'text-amber-600 dark:text-amber-400' : ''
                         }`}
                       >
-                        {isGeneralRev ? 'Revisão' : s?.name || 'Matéria'}
+                        {session.isGeneralRev ? 'Revisão' : s?.name || 'Matéria'}
                       </span>
                       <span className="text-xs px-2.5 py-0.5 rounded-full card-surface font-medium">
                         {log.method}
@@ -1346,26 +1455,46 @@ export default function CicloPage() {
                         {formatDateBR(log.study_date)} • {log.period}
                       </span>
                     </div>
-                    {t && <p className="text-xs text-muted-theme truncate mt-1">{t.title}</p>}
-                    {log.stop_point && (
-                      <p className="text-xs text-teal-600 font-medium mt-1">
-                        Parada: {log.stop_point}
+                    {sessionTopics.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                        {sessionTopics.map((tp) => {
+                          const isPartial = !tp.studied && Boolean(partialTopics[tp.id]);
+                          return (
+                            <span
+                              key={tp.id}
+                              className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-lg border ${
+                                tp.studied
+                                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300 font-medium'
+                                  : isPartial
+                                  ? 'bg-amber-500/10 border-amber-500/25 text-amber-700 dark:text-amber-300 font-medium'
+                                  : 'card-surface border-theme text-muted-theme'
+                              }`}
+                            >
+                              {tp.studied ? '✓' : isPartial ? '◐' : '•'} {tp.title}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {session.stopPoint && (
+                      <p className="text-xs text-teal-600 font-medium mt-1.5">
+                        Parada: {session.stopPoint}
                       </p>
                     )}
                   </div>
                   <div className="flex items-center gap-3 shrink-0">
                     <div className="text-right text-xs">
-                      <p className="font-extrabold text-sm">{formatDurationHM(log.duration_seconds)}</p>
-                      {log.questions_total > 0 && (
+                      <p className="font-extrabold text-sm">{formatDurationHM(session.totalDurationSeconds)}</p>
+                      {session.totalQuestions > 0 && (
                         <p className="text-muted-theme font-medium">
-                          {log.questions_correct}/{log.questions_total} q
+                          {session.totalCorrect}/{session.totalQuestions} q
                         </p>
                       )}
                     </div>
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
-                        onClick={() => openEditLogModal(log)}
+                        onClick={() => openEditSessionModal(session)}
                         title="Editar estudo"
                         aria-label="Editar estudo"
                         className="p-2 rounded-xl hover:bg-teal-500/15 text-muted-theme hover:text-teal-600 dark:hover:text-teal-400 transition"
@@ -1374,7 +1503,7 @@ export default function CicloPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => deleteStudyLog(log.id)}
+                        onClick={() => handleDeleteSession(session)}
                         title="Excluir estudo"
                         aria-label="Excluir estudo"
                         className="p-2 rounded-xl hover:bg-rose-500/15 text-muted-theme hover:text-rose-500 transition"
@@ -2155,8 +2284,15 @@ export default function CicloPage() {
           </form>
         </div>
       )}
-      {editingLog && (() => {
+      {editingSession && (() => {
         const editSubjectTopics = topics.filter((t) => t.subject_id === editSubjectId);
+        const searchTerm = editTopicSearch.trim().toLowerCase();
+        const filteredPickerTopics = searchTerm
+          ? editSubjectTopics.filter((t) => t.title.toLowerCase().includes(searchTerm))
+          : editSubjectTopics;
+        const selectedTopicObjs = editSelectedTopicIds
+          .map((tid) => editSubjectTopics.find((t) => t.id === tid))
+          .filter((tp): tp is NonNullable<typeof tp> => Boolean(tp));
         const standardPeriods = ['Manhã', 'Tarde', 'Noite', 'Madrugada'];
         const periodOptions = standardPeriods.includes(editPeriod)
           ? standardPeriods
@@ -2166,39 +2302,60 @@ export default function CicloPage() {
           ? standardMethods
           : [editMethod, ...standardMethods];
 
+        const applyStatusToAll = (status: 'complete' | 'partial' | 'unmark') => {
+          const next: Record<string, 'complete' | 'partial' | 'unmark'> = {};
+          for (const tid of editSelectedTopicIds) {
+            next[tid] = status;
+          }
+          setEditTopicStatuses(next);
+        };
+
+        const toggleEditTopic = (tid: string) => {
+          setEditSelectedTopicIds((prev) => {
+            if (prev.includes(tid)) {
+              return prev.filter((id) => id !== tid);
+            }
+            setEditTopicStatuses((st) => ({
+              ...st,
+              [tid]: st[tid] || getCurrentTopicStatus(tid) || 'complete',
+            }));
+            return [...prev, tid];
+          });
+        };
+
         return (
           <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
             <form
-              onSubmit={handleSaveEditedLog}
+              onSubmit={handleSaveEditedSession}
               onClick={(e) => e.stopPropagation()}
-              className="bg-white dark:bg-[#0f172a] border border-theme w-full max-w-lg rounded-3xl p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto animate-pop-in"
+              className="bg-white dark:bg-[#0f172a] border border-theme w-full max-w-xl rounded-3xl p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto animate-pop-in"
             >
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h2 className="text-lg font-bold">Editar Estudo Registrado</h2>
                   <p className="text-xs text-muted-theme">
-                    As alterações refletem no Ciclo, Edital e Estatísticas.
+                    Altere o tempo da matéria e o status (completo/parcial) de cada tópico ou de todos de uma vez.
                   </p>
                 </div>
                 <button
                   type="button"
                   aria-label="Fechar"
-                  onClick={() => setEditingLog(null)}
+                  onClick={() => setEditingSession(null)}
                   className="p-2 rounded-xl subtle-surface hover:opacity-80 shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              <div className="space-y-3">
+              <div className="space-y-3.5">
                 <div>
                   <label className="block text-xs font-semibold text-muted-theme mb-1">Matéria</label>
                   <select
                     value={editSubjectId}
                     onChange={(e) => {
                       setEditSubjectId(e.target.value);
-                      setEditTopicId('');
-                      setEditTopicStatus('keep');
+                      setEditSelectedTopicIds([]);
+                      setEditTopicStatuses({});
                     }}
                     className="w-full rounded-2xl subtle-surface border border-theme px-3 py-2.5 text-sm font-medium"
                   >
@@ -2210,122 +2367,31 @@ export default function CicloPage() {
                   </select>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-muted-theme mb-1">
-                    Tópico do Edital (opcional)
-                  </label>
-                  <select
-                    value={editTopicId}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
-                      setEditTopicId(nextId);
-                      if (!nextId) {
-                        setEditTopicStatus('keep');
-                      } else {
-                        const tp = topics.find((t) => t.id === nextId);
-                        if (tp?.studied) setEditTopicStatus('complete');
-                        else if (partialTopics[nextId]) setEditTopicStatus('partial');
-                        else setEditTopicStatus('keep');
-                      }
-                    }}
-                    className="w-full rounded-2xl subtle-surface border border-theme px-3 py-2.5 text-sm"
-                  >
-                    <option value="">— Estudo geral da matéria (sem tópico específico) —</option>
-                    {editSubjectTopics.map((tp) => {
-                      const badge = tp.studied ? ' ✓' : partialTopics[tp.id] ? ' ◐' : '';
-                      return (
-                        <option key={tp.id} value={tp.id}>
-                          {tp.title}
-                          {badge}
-                        </option>
-                      );
-                    })}
-                  </select>
-                </div>
-
-                {editTopicId && (
-                  <div className="rounded-2xl subtle-surface border border-theme p-3 space-y-2">
-                    <p className="text-[11px] font-bold text-muted-theme">
-                      Status deste tópico no Edital Verticalizado:
-                    </p>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px] font-bold">
-                      <button
-                        type="button"
-                        onClick={() => setEditTopicStatus('complete')}
-                        className={`px-2 py-1.5 rounded-lg border transition ${
-                          editTopicStatus === 'complete'
-                            ? 'bg-emerald-600 text-white border-emerald-600'
-                            : 'card-surface border-theme text-emerald-700 dark:text-emerald-300'
-                        }`}
-                      >
-                        ✓ Completo
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setEditTopicStatus('partial')}
-                        className={`px-2 py-1.5 rounded-lg border transition ${
-                          editTopicStatus === 'partial'
-                            ? 'bg-amber-500 text-white border-amber-500'
-                            : 'card-surface border-theme text-amber-700 dark:text-amber-300'
-                        }`}
-                      >
-                        ◐ Parcial
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setEditTopicStatus('unmark')}
-                        className={`px-2 py-1.5 rounded-lg border transition ${
-                          editTopicStatus === 'unmark'
-                            ? 'bg-rose-600 text-white border-rose-600'
-                            : 'card-surface border-theme text-rose-600 dark:text-rose-300'
-                        }`}
-                      >
-                        Não estudado
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setEditTopicStatus('keep')}
-                        className={`px-2 py-1.5 rounded-lg border transition ${
-                          editTopicStatus === 'keep'
-                            ? 'bg-slate-700 text-white border-slate-700'
-                            : 'card-surface border-theme text-muted-theme'
-                        }`}
-                      >
-                        Não alterar
-                      </button>
-                    </div>
-                    {editTopicStatus === 'partial' && (
-                      <p className="text-[11px] text-amber-700 dark:text-amber-300">
-                        O tópico ficará como <strong>Parcial (◐)</strong> no Edital usando o texto de <strong>Ponto de Parada</strong> abaixo.
-                      </p>
-                    )}
-                  </div>
-                )}
-
+                {/* Tempo total do estudo da matéria (sem separar por tópico) */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div>
-                    <label className="block text-xs text-muted-theme mb-1">Horas</label>
+                    <label className="block text-xs font-semibold text-muted-theme mb-1">Horas (matéria)</label>
                     <input
                       type="number"
                       min={0}
                       value={editHours}
                       onChange={(e) => setEditHours(e.target.value)}
-                      className="w-full rounded-2xl subtle-surface border border-theme px-3 py-2.5 text-sm"
+                      className="w-full rounded-2xl subtle-surface border border-theme px-3 py-2.5 text-sm font-bold"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs text-muted-theme mb-1">Minutos</label>
+                    <label className="block text-xs font-semibold text-muted-theme mb-1">Minutos</label>
                     <input
                       type="number"
                       min={0}
                       max={59}
                       value={editMinutes}
                       onChange={(e) => setEditMinutes(e.target.value)}
-                      className="w-full rounded-2xl subtle-surface border border-theme px-3 py-2.5 text-sm"
+                      className="w-full rounded-2xl subtle-surface border border-theme px-3 py-2.5 text-sm font-bold"
                     />
                   </div>
                   <div className="col-span-2">
-                    <label className="block text-xs text-muted-theme mb-1">Data</label>
+                    <label className="block text-xs font-semibold text-muted-theme mb-1">Data</label>
                     <input
                       type="date"
                       value={editDate}
@@ -2333,6 +2399,171 @@ export default function CicloPage() {
                       className="w-full rounded-2xl subtle-surface border border-theme px-3 py-2.5 text-sm"
                     />
                   </div>
+                </div>
+
+                {/* Tópicos estudados nesta sessão — editar individualmente ou todos de uma vez */}
+                <div className="rounded-2xl subtle-surface border border-theme p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <p className="text-xs font-bold">
+                      Tópicos estudados ({selectedTopicObjs.length})
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setEditShowTopicPicker((prev) => !prev)}
+                      className="text-[11px] font-bold text-teal-600 dark:text-teal-400 hover:underline"
+                    >
+                      {editShowTopicPicker ? 'Fechar lista de tópicos' : '+ Adicionar / remover tópicos'}
+                    </button>
+                  </div>
+
+                  {selectedTopicObjs.length > 0 && (
+                    <>
+                      <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                        <span className="text-[11px] font-semibold text-muted-theme mr-1">
+                          Todos de uma vez:
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => applyStatusToAll('complete')}
+                          className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-600 text-emerald-700 dark:text-emerald-300 hover:text-white transition"
+                        >
+                          ✓ Todos Completos
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => applyStatusToAll('partial')}
+                          className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500 text-amber-700 dark:text-amber-300 hover:text-white transition"
+                        >
+                          ◐ Todos Parciais
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => applyStatusToAll('unmark')}
+                          className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-rose-500/12 hover:bg-rose-600 text-rose-600 dark:text-rose-300 hover:text-white transition"
+                        >
+                          Não estudados
+                        </button>
+                      </div>
+
+                      <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+                        {selectedTopicObjs.map((tp) => {
+                          const st = editTopicStatuses[tp.id] || 'complete';
+                          return (
+                            <div
+                              key={tp.id}
+                              className="card-surface rounded-xl border border-theme px-2.5 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                            >
+                              <span className="text-xs font-medium truncate flex-1" title={tp.title}>
+                                {tp.title}
+                              </span>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditTopicStatuses((prev) => ({ ...prev, [tp.id]: 'complete' }))
+                                  }
+                                  className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition ${
+                                    st === 'complete'
+                                      ? 'bg-emerald-600 text-white border-emerald-600'
+                                      : 'subtle-surface border-theme text-emerald-700 dark:text-emerald-300'
+                                  }`}
+                                >
+                                  ✓ Completo
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditTopicStatuses((prev) => ({ ...prev, [tp.id]: 'partial' }))
+                                  }
+                                  className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition ${
+                                    st === 'partial'
+                                      ? 'bg-amber-500 text-white border-amber-500'
+                                      : 'subtle-surface border-theme text-amber-700 dark:text-amber-300'
+                                  }`}
+                                >
+                                  ◐ Parcial
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditTopicStatuses((prev) => ({ ...prev, [tp.id]: 'unmark' }))
+                                  }
+                                  className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition ${
+                                    st === 'unmark'
+                                      ? 'bg-rose-600 text-white border-rose-600'
+                                      : 'subtle-surface border-theme text-muted-theme'
+                                  }`}
+                                >
+                                  Não estudado
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleEditTopic(tp.id)}
+                                  title="Remover tópico deste estudo"
+                                  className="p-1 rounded-lg text-muted-theme hover:text-rose-500 hover:bg-rose-500/10"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+
+                  {selectedTopicObjs.length === 0 && !editShowTopicPicker && (
+                    <p className="text-[11px] text-muted-theme">
+                      Estudo geral da matéria (nenhum tópico específico vinculado). Clique em <strong>+ Adicionar / remover tópicos</strong> se quiser vincular tópicos do Edital.
+                    </p>
+                  )}
+
+                  {editShowTopicPicker && (
+                    <div className="pt-2 border-t border-theme space-y-2">
+                      {editSubjectTopics.length > 6 && (
+                        <input
+                          type="text"
+                          value={editTopicSearch}
+                          onChange={(e) => setEditTopicSearch(e.target.value)}
+                          placeholder="Filtrar tópico da matéria..."
+                          className="w-full rounded-xl card-surface border border-theme px-3 py-1.5 text-xs"
+                        />
+                      )}
+                      <div className="max-h-44 overflow-y-auto rounded-xl card-surface border border-theme p-1.5 space-y-1">
+                        {filteredPickerTopics.length === 0 ? (
+                          <p className="text-xs text-muted-theme px-2 py-1.5">
+                            Nenhum tópico encontrado nesta matéria.
+                          </p>
+                        ) : (
+                          filteredPickerTopics.map((tp) => {
+                            const checked = editSelectedTopicIds.includes(tp.id);
+                            return (
+                              <label
+                                key={tp.id}
+                                className={`flex items-center gap-2 px-2 py-1.5 rounded-lg cursor-pointer text-xs transition ${
+                                  checked ? 'bg-teal-500/15 font-bold' : 'hover:bg-black/5 dark:hover:bg-white/5'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleEditTopic(tp.id)}
+                                  className="rounded accent-teal-600 shrink-0"
+                                />
+                                <span className="flex-1 truncate">{tp.title}</span>
+                                {tp.studied && (
+                                  <span className="text-[10px] text-emerald-600 font-bold shrink-0">✓</span>
+                                )}
+                                {!tp.studied && partialTopics[tp.id] && (
+                                  <span className="text-[10px] text-amber-600 font-bold shrink-0">◐</span>
+                                )}
+                              </label>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
@@ -2407,7 +2638,7 @@ export default function CicloPage() {
               <div className="flex justify-end gap-2 pt-2 border-t border-theme">
                 <button
                   type="button"
-                  onClick={() => setEditingLog(null)}
+                  onClick={() => setEditingSession(null)}
                   className="px-4 py-2.5 rounded-2xl subtle-surface text-xs font-bold"
                 >
                   Cancelar

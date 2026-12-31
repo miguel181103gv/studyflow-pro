@@ -114,7 +114,8 @@ interface ProfileContextValue {
   deleteHighlight: (id: string) => Promise<void>;
 
   addStudyLog: (
-    payload: Omit<StudyLog, 'id' | 'user_id' | 'profile_id' | 'created_at'>
+    payload: Omit<StudyLog, 'id' | 'user_id' | 'profile_id' | 'created_at'>,
+    silent?: boolean
   ) => Promise<void>;
   updateStudyLog: (
     id: string,
@@ -1289,7 +1290,8 @@ export function ProfileProvider({
   };
 
   const addStudyLog = async (
-    payload: Omit<StudyLog, 'id' | 'user_id' | 'profile_id' | 'created_at'>
+    payload: Omit<StudyLog, 'id' | 'user_id' | 'profile_id' | 'created_at'>,
+    silent?: boolean
   ) => {
     await withSync(async () => {
       const supabase = createClient();
@@ -1304,7 +1306,7 @@ export function ProfileProvider({
       }
       if (data) {
         setStudyLogs((prev) => [data as StudyLog, ...prev]);
-        notify('Sessão salva na nuvem!');
+        if (!silent) notify('Sessão salva na nuvem!');
       }
     });
   };
